@@ -1,0 +1,1149 @@
+{
+  "name": "Buy list: приложение, Алиса, категории",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "buylist-app",
+        "options": {},
+        "responseMode": "responseNode"
+      },
+      "id": "a2000000-0000-4000-8000-000000000001",
+      "name": "Приложение Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "b2000000-0000-4000-8000-000000000001"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Запрос приложения: {opId, groupId, text} или {opId, groupId, audio (base64), format}.\n// Токен PocketBase приходит в заголовке Authorization и уходит дальше как есть.\n\n// TODO(Task 6, Step 1): формат аудио, который принимает RouterAI, ещё не проверен curl-ом —\n// 'm4a' — заглушка. Когда формат выяснится, поменяй её здесь (и в README, раздел «n8n для приложения»).\nconst DEFAULT_AUDIO_FORMAT = 'm4a';\n\nconst req = $input.first().json;\nconst body = req.body && typeof req.body === 'object' ? req.body : {};\nconst headers = req.headers ?? {};\nconst str = (v) => (typeof v === 'string' ? v.trim() : '');\n\nconst token = str(headers.authorization ?? headers.Authorization);\nconst opId = str(body.opId);\nconst groupId = str(body.groupId);\nconst text = str(body.text);\nconst audio = str(body.audio);\nconst format = str(body.format) || DEFAULT_AUDIO_FORMAT;\n\nif (!token || !opId || !groupId || (!text && !audio) || !/^[a-z0-9]{1,10}$/i.test(format)) {\n  return [{ json: { kind: 'bad' } }];\n}\nif (text) return [{ json: { kind: 'text', opId, groupId, text, token } }];\nreturn [{ json: { kind: 'audio', opId, groupId, audio, format, token } }];"
+      },
+      "id": "a2000000-0000-4000-8000-000000000002",
+      "name": "Разобрать запрос приложения",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "c2000000-0000-4000-8000-000000000020",
+                    "leftValue": "={{ $json.kind }}",
+                    "rightValue": "text",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "text"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "c2000000-0000-4000-8000-000000000021",
+                    "leftValue": "={{ $json.kind }}",
+                    "rightValue": "audio",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "audio"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "c2000000-0000-4000-8000-000000000022",
+                    "leftValue": "={{ $json.kind }}",
+                    "rightValue": "bad",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "bad"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "a2000000-0000-4000-8000-000000000003",
+      "name": "Тип запроса",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        460,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://routerai.ru/api/v1/audio/transcriptions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: 'openai/whisper-large-v3', language: 'ru', input_audio: { data: $json.audio, format: $json.format } }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "a2000000-0000-4000-8000-000000000004",
+      "name": "Распознать речь (RouterAI)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        700,
+        100
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "RouterAI"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://routerai.ru/api/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  model: '~deepseek/deepseek-v4-flash-latest',\n  temperature: 0,\n  messages: [\n    { role: 'system', content: \"Ты превращаешь надиктованный текст в пункты чек-листа.\\n\\n1. Разбей текст на отдельные пункты. Исправь ошибки распознавания речи, убери слова-паразиты и вводные («так», «ещё», «не забыть», «надо купить»). Объедини дубли.\\n2. Количество вынеси в поле qty: \\\"Молоко\\\" + qty \\\"2 л\\\"; уточнения без количества оставь в тексте («Позвонить маме вечером»). Пункт начинай с заглавной буквы.\\n3. Для каждого пункта укажи list: \\\"shopping\\\" — если это нужно купить, \\\"todo\\\" — если это нужно сделать.\\n4. Для покупок укажи category из списка: Овощи и фрукты, Молочное и яйца, Мясо и рыба, Хлеб и выпечка, Бакалея, Напитки, Замороженное, Сладкое и снеки, Бытовая химия, Гигиена, Аптека, Для дома, Другое. Для дел category = \\\"Дела\\\".\\n\\nОтветь ТОЛЬКО JSON без пояснений и без markdown. Если пунктов нет — пустой массив:\\n{\\\"items\\\":[{\\\"text\\\":\\\"...\\\",\\\"qty\\\":\\\"...\\\",\\\"list\\\":\\\"shopping\\\",\\\"category\\\":\\\"...\\\"}]}\" },\n    { role: 'user', content: $json.text }\n  ]\n}) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "a2000000-0000-4000-8000-000000000005",
+      "name": "Разобрать запрос (RouterAI)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        940,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "RouterAI"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Ответ модели → {ok, items:[{text, qty, list, category}]}. ok=false, если JSON не нашёлся.\n// Модель отвечает в ```json-обёртке или без неё, иногда с пояснением вокруг.\nconst CATEGORIES = [\"Овощи и фрукты\",\"Молочное и яйца\",\"Мясо и рыба\",\"Хлеб и выпечка\",\"Бакалея\",\"Напитки\",\"Замороженное\",\"Сладкое и снеки\",\"Бытовая химия\",\"Гигиена\",\"Аптека\",\"Для дома\",\"Другое\"];\n\nconst content = $input.first().json.choices?.[0]?.message?.content;\n\nfunction extract(raw) {\n  if (typeof raw !== 'string') return null;\n  const candidates = [raw.trim()];\n  const fenced = /```(?:json)?\\s*([\\s\\S]*?)```/i.exec(raw);\n  if (fenced) candidates.push(fenced[1].trim());\n  const a = raw.indexOf('{');\n  const b = raw.lastIndexOf('}');\n  if (a !== -1 && b > a) candidates.push(raw.slice(a, b + 1));\n  for (const c of candidates) {\n    try {\n      const v = JSON.parse(c);\n      if (v && Array.isArray(v.items)) return v.items;\n    } catch (e) {\n      // следующий вариант\n    }\n  }\n  return null;\n}\n\nconst raw = extract(content);\nif (!raw) return [{ json: { ok: false, items: [] } }];\n\nconst items = [];\nfor (const r of raw) {\n  const text = typeof r?.text === 'string' ? r.text.trim() : '';\n  if (!text) continue;\n  const list = r.list === 'todo' ? 'todo' : 'shopping';\n  const qty = r.qty == null ? '' : String(r.qty).trim();\n  const category = list === 'todo' ? '' : CATEGORIES.includes(r.category) ? r.category : 'Другое';\n  items.push({ text, qty, list, category });\n}\nreturn [{ json: { ok: true, items } }];"
+      },
+      "id": "a2000000-0000-4000-8000-000000000006",
+      "name": "Разобрать ответ модели",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1180,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c2000000-0000-4000-8000-000000000007",
+              "leftValue": "={{ String($json.ok) }}",
+              "rightValue": "true",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a2000000-0000-4000-8000-000000000007",
+      "name": "Разобрано?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1400,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8090/api/buylist/ingest",
+        "sendHeaders": true,
+        "specifyHeaders": "keypair",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ $('Разобрать запрос приложения').first().json.token }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ opId: $('Разобрать запрос приложения').first().json.opId, groupId: $('Разобрать запрос приложения').first().json.groupId, source: 'voice', items: $json.items }) }}",
+        "options": {
+          "timeout": 15000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "a2000000-0000-4000-8000-000000000008",
+      "name": "Записать пункты",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1640,
+        -60
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.statusCode ? $json.body : { code: 'upstream_unavailable' }) }}",
+        "options": {
+          "responseCode": "={{ $json.statusCode || 502 }}"
+        }
+      },
+      "id": "a2000000-0000-4000-8000-000000000009",
+      "name": "Ответить приложению",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1880,
+        -60
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ code: 'bad_request' }) }}",
+        "options": {
+          "responseCode": 400
+        }
+      },
+      "id": "a2000000-0000-4000-8000-000000000010",
+      "name": "Ответ: bad_request",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        700,
+        -140
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ code: 'parse_failed' }) }}",
+        "options": {
+          "responseCode": 422
+        }
+      },
+      "id": "a2000000-0000-4000-8000-000000000011",
+      "name": "Ответ: parse_failed",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1640,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ code: 'upstream_unavailable' }) }}",
+        "options": {
+          "responseCode": 502
+        }
+      },
+      "id": "a2000000-0000-4000-8000-000000000012",
+      "name": "Ответ: модель недоступна",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1180,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "alice-buylist",
+        "options": {},
+        "responseMode": "responseNode"
+      },
+      "id": "a2000000-0000-4000-8000-000000000013",
+      "name": "Алиса Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        600
+      ],
+      "webhookId": "b2000000-0000-4000-8000-000000000013"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Навык Алисы: решаем, что это — код привязки, проверка связи, пункты или чужой запрос.\n// Необязательно: id навыка из консоли Яндекс Диалогов, чтобы чужие запросы отбрасывались.\nconst SKILL_ID = '';\n\nconst req = $input.first().json.body ?? {};\nconst version = req.version ?? '1.0';\nconst session = req.session ?? {};\nconst utterance = (req.request?.original_utterance ?? '').trim();\nconst base = {\n  yandexUserId: session.user?.user_id ?? session.user_id ?? '',\n  applicationId: session.application?.application_id ?? '',\n  opId: session.session_id ? `${session.session_id}:${session.message_id}` : '',\n  version,\n};\n\nif (SKILL_ID && session.skill_id !== SKILL_ID) {\n  return [{ json: { kind: 'deny', ...base } }];\n}\nconst code = /код\\s*(\\d{4})/i.exec(utterance);\nif (code) return [{ json: { kind: 'pair', code: code[1], ...base } }];\nif (!utterance || utterance.toLowerCase() === 'ping') {\n  return [{ json: { kind: 'ping', ...base } }];\n}\nreturn [{ json: { kind: 'items', utterance, ...base } }];"
+      },
+      "id": "a2000000-0000-4000-8000-000000000014",
+      "name": "Разобрать запрос Алисы",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        600
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "c2000000-0000-4000-8000-000000000140",
+                    "leftValue": "={{ $json.kind }}",
+                    "rightValue": "pair",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "pair"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "c2000000-0000-4000-8000-000000000141",
+                    "leftValue": "={{ $json.kind }}",
+                    "rightValue": "ping",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "ping"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "c2000000-0000-4000-8000-000000000142",
+                    "leftValue": "={{ $json.kind }}",
+                    "rightValue": "items",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "items"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "c2000000-0000-4000-8000-000000000143",
+                    "leftValue": "={{ $json.kind }}",
+                    "rightValue": "deny",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "deny"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "a2000000-0000-4000-8000-000000000015",
+      "name": "Тип запроса Алисы",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        460,
+        600
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ version: $('Разобрать запрос Алисы').first().json.version, response: { text: \"Нет доступа.\", end_session: true } }) }}",
+        "options": {}
+      },
+      "id": "a2000000-0000-4000-8000-000000000016",
+      "name": "Алисе: нет доступа",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        700,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ version: $('Разобрать запрос Алисы').first().json.version, response: { text: \"Продиктуй список покупок или дел.\", end_session: false } }) }}",
+        "options": {}
+      },
+      "id": "a2000000-0000-4000-8000-000000000017",
+      "name": "Алисе: проверка связи",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        700,
+        500
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8090/api/buylist/alice/pair",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ code: $('Разобрать запрос Алисы').first().json.code, ...{ yandexUserId: $('Разобрать запрос Алисы').first().json.yandexUserId, applicationId: $('Разобрать запрос Алисы').first().json.applicationId } }) }}",
+        "options": {
+          "timeout": 15000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "a2000000-0000-4000-8000-000000000018",
+      "name": "Привязать Алису",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        700,
+        640
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "PocketBase secret"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ version: $('Разобрать запрос Алисы').first().json.version, response: { text: $json.statusCode === 200 ? 'Готово, Алиса подключена.' : $json.statusCode === 404 ? 'Код не подошёл. Возьми новый в приложении.' : 'Не получилось подключить, попробуй ещё раз.', end_session: true } }) }}",
+        "options": {}
+      },
+      "id": "a2000000-0000-4000-8000-000000000019",
+      "name": "Алисе: привязка",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        940,
+        640
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8090/api/buylist/alice/resolve",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ yandexUserId: $('Разобрать запрос Алисы').first().json.yandexUserId, applicationId: $('Разобрать запрос Алисы').first().json.applicationId }) }}",
+        "options": {
+          "timeout": 15000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "a2000000-0000-4000-8000-000000000020",
+      "name": "Кто говорит",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        700,
+        780
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "PocketBase secret"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c2000000-0000-4000-8000-000000000021",
+              "leftValue": "={{ String($json.statusCode === 200) }}",
+              "rightValue": "true",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a2000000-0000-4000-8000-000000000021",
+      "name": "Привязана?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        940,
+        780
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ version: $('Разобрать запрос Алисы').first().json.version, response: { text: \"Записала.\", end_session: true } }) }}",
+        "options": {}
+      },
+      "id": "a2000000-0000-4000-8000-000000000022",
+      "name": "Алисе: записала",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1180,
+        740
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ version: $('Разобрать запрос Алисы').first().json.version, response: { text: $json.statusCode === 404 ? 'Сначала подключи Алису в приложении: Настройки, Подключить Алису.' : 'Не получилось записать, попробуй ещё раз.', end_session: true } }) }}",
+        "options": {}
+      },
+      "id": "a2000000-0000-4000-8000-000000000023",
+      "name": "Алисе: не привязана",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1180,
+        860
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://routerai.ru/api/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  model: '~deepseek/deepseek-v4-flash-latest',\n  temperature: 0,\n  messages: [\n    { role: 'system', content: \"Ты превращаешь надиктованный текст в пункты чек-листа.\\n\\n1. Разбей текст на отдельные пункты. Исправь ошибки распознавания речи, убери слова-паразиты и вводные («так», «ещё», «не забыть», «надо купить»). Объедини дубли.\\n2. Количество вынеси в поле qty: \\\"Молоко\\\" + qty \\\"2 л\\\"; уточнения без количества оставь в тексте («Позвонить маме вечером»). Пункт начинай с заглавной буквы.\\n3. Для каждого пункта укажи list: \\\"shopping\\\" — если это нужно купить, \\\"todo\\\" — если это нужно сделать.\\n4. Для покупок укажи category из списка: Овощи и фрукты, Молочное и яйца, Мясо и рыба, Хлеб и выпечка, Бакалея, Напитки, Замороженное, Сладкое и снеки, Бытовая химия, Гигиена, Аптека, Для дома, Другое. Для дел category = \\\"Дела\\\".\\n\\nОтветь ТОЛЬКО JSON без пояснений и без markdown. Если пунктов нет — пустой массив:\\n{\\\"items\\\":[{\\\"text\\\":\\\"...\\\",\\\"qty\\\":\\\"...\\\",\\\"list\\\":\\\"shopping\\\",\\\"category\\\":\\\"...\\\"}]}\" },\n    { role: 'user', content: $('Разобрать запрос Алисы').first().json.utterance }\n  ]\n}) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "a2000000-0000-4000-8000-000000000024",
+      "name": "Разобрать фразу (RouterAI)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1420,
+        740
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "RouterAI"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Ответ модели → {ok, items:[{text, qty, list, category}]}. ok=false, если JSON не нашёлся.\n// Модель отвечает в ```json-обёртке или без неё, иногда с пояснением вокруг.\nconst CATEGORIES = [\"Овощи и фрукты\",\"Молочное и яйца\",\"Мясо и рыба\",\"Хлеб и выпечка\",\"Бакалея\",\"Напитки\",\"Замороженное\",\"Сладкое и снеки\",\"Бытовая химия\",\"Гигиена\",\"Аптека\",\"Для дома\",\"Другое\"];\n\nconst content = $input.first().json.choices?.[0]?.message?.content;\n\nfunction extract(raw) {\n  if (typeof raw !== 'string') return null;\n  const candidates = [raw.trim()];\n  const fenced = /```(?:json)?\\s*([\\s\\S]*?)```/i.exec(raw);\n  if (fenced) candidates.push(fenced[1].trim());\n  const a = raw.indexOf('{');\n  const b = raw.lastIndexOf('}');\n  if (a !== -1 && b > a) candidates.push(raw.slice(a, b + 1));\n  for (const c of candidates) {\n    try {\n      const v = JSON.parse(c);\n      if (v && Array.isArray(v.items)) return v.items;\n    } catch (e) {\n      // следующий вариант\n    }\n  }\n  return null;\n}\n\nconst raw = extract(content);\nif (!raw) return [{ json: { ok: false, items: [] } }];\n\nconst items = [];\nfor (const r of raw) {\n  const text = typeof r?.text === 'string' ? r.text.trim() : '';\n  if (!text) continue;\n  const list = r.list === 'todo' ? 'todo' : 'shopping';\n  const qty = r.qty == null ? '' : String(r.qty).trim();\n  const category = list === 'todo' ? '' : CATEGORIES.includes(r.category) ? r.category : 'Другое';\n  items.push({ text, qty, list, category });\n}\nreturn [{ json: { ok: true, items } }];"
+      },
+      "id": "a2000000-0000-4000-8000-000000000025",
+      "name": "Разобрать ответ модели (Алиса)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1660,
+        740
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c2000000-0000-4000-8000-000000000026",
+              "leftValue": "={{ String($json.ok) }}",
+              "rightValue": "true",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a2000000-0000-4000-8000-000000000026",
+      "name": "Разобрано (Алиса)?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1880,
+        740
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8090/api/buylist/alice/ingest",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ opId: $('Разобрать запрос Алисы').first().json.opId, ...{ yandexUserId: $('Разобрать запрос Алисы').first().json.yandexUserId, applicationId: $('Разобрать запрос Алисы').first().json.applicationId }, items: $json.items }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "a2000000-0000-4000-8000-000000000027",
+      "name": "Записать пункты Алисы",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2120,
+        740
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "PocketBase secret"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "buylist-categorize",
+        "options": {},
+        "authentication": "headerAuth",
+        "responseMode": "onReceived"
+      },
+      "id": "a2000000-0000-4000-8000-000000000028",
+      "name": "Категоризация Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        1200
+      ],
+      "webhookId": "b2000000-0000-4000-8000-000000000028",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "PocketBase secret"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://routerai.ru/api/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  model: '~deepseek/deepseek-v4-flash-latest',\n  temperature: 0,\n  messages: [\n    { role: 'system', content: \"Определи категорию товара из списка покупок. Категории: Овощи и фрукты, Молочное и яйца, Мясо и рыба, Хлеб и выпечка, Бакалея, Напитки, Замороженное, Сладкое и снеки, Бытовая химия, Гигиена, Аптека, Для дома, Другое.\\nОтветь ТОЛЬКО названием одной категории из списка, без пояснений и кавычек. Если ничего не подходит — «Другое».\" },\n    { role: 'user', content: $json.body.text }\n  ]\n}) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "a2000000-0000-4000-8000-000000000029",
+      "name": "Определить категорию (RouterAI)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        1200
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "RouterAI"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Ответ модели (название категории) → {itemId, category}. Вне списка — «Другое».\nconst CATEGORIES = [\"Овощи и фрукты\",\"Молочное и яйца\",\"Мясо и рыба\",\"Хлеб и выпечка\",\"Бакалея\",\"Напитки\",\"Замороженное\",\"Сладкое и снеки\",\"Бытовая химия\",\"Гигиена\",\"Аптека\",\"Для дома\",\"Другое\"];\n\nconst content = $input.first().json.choices?.[0]?.message?.content;\n// без ответа модели не пишем «Другое»: пусть PocketBase повторит позже\nif (typeof content !== 'string') throw new Error('нет ответа модели');\n\nconst key = (s) => s.toLowerCase().replace(/ё/g, 'е').replace(/[^\\p{L}\\p{N}]+/gu, ' ').trim();\nconst answer = key(content);\nconst exact = CATEGORIES.find((c) => key(c) === answer);\n// модель могла написать фразу: берём ту категорию, что названа раньше\nconst inside = CATEGORIES.map((c) => ({ c, at: answer.indexOf(key(c)) }))\n  .filter((x) => x.at !== -1)\n  .sort((x, y) => x.at - y.at)[0]?.c;\n\nconst itemId = $('Категоризация Webhook').first().json.body.itemId;\nreturn [{ json: { itemId, category: exact ?? inside ?? 'Другое' } }];"
+      },
+      "id": "a2000000-0000-4000-8000-000000000030",
+      "name": "Разобрать категорию",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        1200
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=http://host.docker.internal:8090/api/buylist/items/{{ $json.itemId }}/category",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ category: $json.category }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "a2000000-0000-4000-8000-000000000031",
+      "name": "Записать категорию",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        1200
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "PocketBase secret"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Приложение Webhook": {
+      "main": [
+        [
+          {
+            "node": "Разобрать запрос приложения",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Разобрать запрос приложения": {
+      "main": [
+        [
+          {
+            "node": "Тип запроса",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Тип запроса": {
+      "main": [
+        [
+          {
+            "node": "Разобрать запрос (RouterAI)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Распознать речь (RouterAI)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ответ: bad_request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Распознать речь (RouterAI)": {
+      "main": [
+        [
+          {
+            "node": "Разобрать запрос (RouterAI)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ответ: parse_failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Разобрать запрос (RouterAI)": {
+      "main": [
+        [
+          {
+            "node": "Разобрать ответ модели",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ответ: модель недоступна",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Разобрать ответ модели": {
+      "main": [
+        [
+          {
+            "node": "Разобрано?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Разобрано?": {
+      "main": [
+        [
+          {
+            "node": "Записать пункты",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ответ: parse_failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Записать пункты": {
+      "main": [
+        [
+          {
+            "node": "Ответить приложению",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Алиса Webhook": {
+      "main": [
+        [
+          {
+            "node": "Разобрать запрос Алисы",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Разобрать запрос Алисы": {
+      "main": [
+        [
+          {
+            "node": "Тип запроса Алисы",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Тип запроса Алисы": {
+      "main": [
+        [
+          {
+            "node": "Привязать Алису",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Алисе: проверка связи",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Кто говорит",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Алисе: нет доступа",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Привязать Алису": {
+      "main": [
+        [
+          {
+            "node": "Алисе: привязка",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Кто говорит": {
+      "main": [
+        [
+          {
+            "node": "Привязана?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Привязана?": {
+      "main": [
+        [
+          {
+            "node": "Алисе: записала",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Алисе: не привязана",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Алисе: записала": {
+      "main": [
+        [
+          {
+            "node": "Разобрать фразу (RouterAI)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Разобрать фразу (RouterAI)": {
+      "main": [
+        [
+          {
+            "node": "Разобрать ответ модели (Алиса)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Разобрать ответ модели (Алиса)": {
+      "main": [
+        [
+          {
+            "node": "Разобрано (Алиса)?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Разобрано (Алиса)?": {
+      "main": [
+        [
+          {
+            "node": "Записать пункты Алисы",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Категоризация Webhook": {
+      "main": [
+        [
+          {
+            "node": "Определить категорию (RouterAI)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Определить категорию (RouterAI)": {
+      "main": [
+        [
+          {
+            "node": "Разобрать категорию",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Разобрать категорию": {
+      "main": [
+        [
+          {
+            "node": "Записать категорию",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

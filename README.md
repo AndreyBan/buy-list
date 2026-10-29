@@ -243,3 +243,43 @@ Caddy сам получит SSL-сертификат. `WEBHOOK_URL` обязат
 | «Не смог разобрать список» | Модель ответила не JSON. Ответ модели виден в сообщении; возьми другую модель или добавь в тело запроса `response_format: { type: 'json_object' }` |
 | Кнопки не переключаются | В URL узла `Обновить кнопки` не заменён `YOUR_BOT_TOKEN` |
 | Алиса: «навык не отвечает» | Workflow не активен, или в навыке указан Test URL вместо Production URL |
+
+---
+
+## 7. n8n для приложения
+
+Отдельный workflow `n8n/app/buylist-app-workflow.json` обслуживает Android-приложение, Алису и категоризацию пунктов. Бот Telegram (`n8n/buy-list-workflow.json`) он не трогает и с PocketBase работает только через HTTP.
+
+### Сборка и импорт
+
+```bash
+node n8n/app/build.js --pb-url http://host.docker.internal:8090   # адрес PocketBase, как его видит n8n
+node n8n/app/test.js                                              # → ok
+```
+
+`--pb-url` подставляется во все HTTP-узлы к PocketBase. Для n8n в Docker и PocketBase на хосте это `http://host.docker.internal:8090`, на VPS — адрес PocketBase (см. `DEPLOY.md`). Дальше: n8n → **Import from File** → `buylist-app-workflow.json`, затем привяжи credentials и включи **Active**.
+
+Credentials (Header Auth):
+
+| Имя | Header | Значение |
+|---|---|---|
+| `RouterAI` | `Authorization` | `Bearer <ключ RouterAI>` (тот же, что у бота) |
+| `PocketBase secret` | `X-Buylist-Secret` | значение `BUYLIST_SECRET` из окружения PocketBase |
+
+В PocketBase `BUYLIST_N8N_URL` — база webhook-ов n8n (например `https://n8n.example.ru`), без `/webhook`.
+
+> Путь Алисы `alice-buylist` тот же, что в боте. Два активных workflow с одним путём n8n не даст включить: перед активацией этого выключи в старом workflow ветку `Алиса Webhook` (или сам workflow, если бот не нужен). Адрес навыка в Яндекс Диалогах менять не придётся.
+
+### Webhook-и
+
+| Путь | Кто зовёт | Что делает |
+|---|---|---|
+| `POST /webhook/buylist-app` | приложение | Заголовок `Authorization: <токен PocketBase>`, тело `{opId, groupId, text}` или `{opId, groupId, audio: <base64>, format}`. Аудио распознаётся (RouterAI), текст разбирается моделью, пункты уходят в `POST /api/buylist/ingest` с токеном пользователя. Ответ: тело и статус ingest (`200 {items}`; ошибки PocketBase 401/403/400 пробрасываются как есть), `422 {code:'parse_failed'}` — не удалось распознать речь или модель не вернула JSON, `400 {code:'bad_request'}` — в запросе нет токена, `opId`, `groupId` или текста/аудио, `502 {code:'upstream_unavailable'}` — модель или PocketBase недоступны (приложение повторит позже) |
+| `POST /webhook/buylist-categorize` | PocketBase | Защищён Header Auth «PocketBase secret». Тело `{itemId, text}`. Отвечает сразу, потом модель выбирает категорию и n8n вызывает `POST /api/buylist/items/{id}/category` |
+| `POST /webhook/alice-buylist` | Яндекс Диалоги | «код 4821» — привязка Алисы к аккаунту; пустая фраза или `ping` — проверка связи; остальное — пункты в группу, выбранную в приложении. Алиса отвечает «Записала.» до разбора фразы моделью |
+
+Категории продублированы в `n8n/app/prompt.js` (код-узлы n8n ничего не импортируют); `n8n/app/test.js` сверяет список с `server/pb_hooks/lib/util.js`.
+
+### Формат аудио
+
+**TODO (Task 6, Step 1, ждёт владельца):** проверить `curl`-ом `https://routerai.ru/api/v1/audio/transcriptions` с `input_audio.format` = `m4a`, `aac`, `webm` на записи в 3 секунды и записать здесь, какой формат принят. Он же — `format` по умолчанию в приложении (Task 11). Пока в `n8n/app/app-request.js` стоит заглушка `DEFAULT_AUDIO_FORMAT = 'm4a'` (единственное место, где её надо поменять); приложение может прислать свой `format` в теле запроса.
