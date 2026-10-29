@@ -6,6 +6,7 @@ server/.env*
 !server/.env.example
 mobile/.nuxt/
 mobile/.output/
+mobile/dist
 mobile/android/app/build/
 .superpowers/
 *.keystore

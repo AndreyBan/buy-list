@@ -1,0 +1,40 @@
+{
+  "name": "buylist-mobile",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "nuxt dev",
+    "generate": "nuxt generate",
+    "postinstall": "nuxt prepare",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@capacitor-community/speech-recognition": "7.0.1",
+    "@capacitor-mlkit/barcode-scanning": "8.2.1",
+    "@capacitor/app": "8.1.2",
+    "@capacitor/core": "8.6.0",
+    "@capacitor/network": "8.0.1",
+    "@capacitor/preferences": "8.0.1",
+    "@capacitor/share": "8.0.3",
+    "@pinia/nuxt": "1.0.3",
+    "capacitor-voice-recorder": "7.0.6",
+    "dexie": "4.4.7",
+    "nuxt": "4.6.3",
+    "pinia": "4.1.0",
+    "pocketbase": "0.28.1",
+    "qrcode": "1.5.4",
+    "vue": "3.5.44",
+    "vue-router": "5.4.0"
+  },
+  "devDependencies": {
+    "@capacitor/android": "8.6.0",
+    "@capacitor/cli": "8.6.0",
+    "@types/qrcode": "1.5.6",
+    "@vitejs/plugin-vue": "6.0.10",
+    "@vue/test-utils": "2.5.1",
+    "fake-indexeddb": "6.2.6",
+    "happy-dom": "21.0.4",
+    "typescript": "5.9.3",
+    "vitest": "5.0.5"
+  }
+}
