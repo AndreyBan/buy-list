@@ -16,7 +16,7 @@ export class TransportError extends Error {
 }
 
 /** Removes a group the user can no longer access: its queued ops, items, members and the group row. */
-async function purgeGroup(db: BuylistDB, group: string): Promise<void> {
+export async function purgeGroup(db: BuylistDB, group: string): Promise<void> {
   await db.transaction('rw', db.outbox, db.items, db.members, db.groups, async () => {
     await db.outbox.where('group').equals(group).delete()
     await db.items.where('group').equals(group).delete()
