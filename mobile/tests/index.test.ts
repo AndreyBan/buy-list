@@ -1,0 +1,144 @@
+import 'fake-indexeddb/auto'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { openDb, type BuylistDB } from '../app/lib/db'
+import type { Item } from '../app/lib/view'
+
+let db: BuylistDB
+const push = vi.hoisted(() => vi.fn())
+const syncNow = vi.hoisted(() => vi.fn(async () => {}))
+const pbMock = vi.hoisted(() => ({
+  collection: vi.fn(() => ({ update: vi.fn(async () => ({})), create: vi.fn(async () => ({ id: 'newg' })) })),
+  send: vi.fn(async () => ({})),
+}))
+
+vi.mock('../app/lib/api', () => ({ me: () => 'u1', pb: pbMock }))
+vi.mock('../app/lib/session', () => ({ getDb: () => db, syncNow }))
+vi.mock('vue-router', () => ({ useRouter: () => ({ push, replace: vi.fn() }) }))
+
+import Index from '../app/pages/index.vue'
+import { useUi } from '../app/stores/ui'
+
+const item = (id: string, text: string, extra: Partial<Item> = {}): Item => ({
+  id, group: 'p', list: 'shopping', text, qty: '', category: '', done: false, done_by: '', done_at: '',
+  created_by: 'u1', source: 'text', deleted: false, created: `2026-10-29 10:00:0${id}.000Z`, updated: '', ...extra,
+})
+
+let w: VueWrapper | undefined
+
+beforeEach(async () => {
+  setActivePinia(createPinia())
+  localStorage.clear()
+  db = openDb(`t-${Math.random()}`)
+  await db.groups.bulkPut([
+    { id: 'p', name: 'ivan', is_personal: true },
+    { id: 'f', name: 'Семья', is_personal: false },
+  ])
+  await db.items.bulkPut([
+    item('1', 'Молоко'),
+    item('2', 'Хлеб', { done: true }),
+    item('3', 'Сыр', { done: true }),
+    item('4', 'Чужой', { group: 'f', created_by: 'u2', created: '2999-01-01 00:00:00.000Z' }),
+  ])
+  push.mockReset()
+  syncNow.mockClear()
+})
+
+afterEach(async () => {
+  w?.unmount()
+  w = undefined
+  await db.delete()
+})
+
+async function mountPage() {
+  w = mount(Index, { attachTo: document.body })
+  await vi.waitFor(() => expect(w!.text()).toContain('Молоко'))
+  return w
+}
+
+const texts = (page: VueWrapper) => page.findAll('.it .text').map((t) => t.text())
+
+describe('main screen', () => {
+  test('«Убрать отмеченные» hides the done items, «Отменить» in the snackbar brings them back', async () => {
+    const page = await mountPage()
+    expect(texts(page)).toEqual(['Молоко', 'Хлеб', 'Сыр'])
+
+    await page.find('[aria-label="Меню"]').trigger('click')
+    const entry = page.findAll('[role=menuitem]').find((b) => b.text() === 'Убрать отмеченные')!
+    await entry.trigger('click')
+    await vi.waitFor(() => expect(texts(page)).toEqual(['Молоко']))
+    expect(page.find('.snackbar').text()).toContain('Отменить')
+    expect((await db.outbox.toArray()).filter((o) => o.kind === 'patch')).toHaveLength(2)
+
+    await page.find('.snackbar .action').trigger('click')
+    await vi.waitFor(() => expect(texts(page)).toEqual(['Молоко', 'Хлеб', 'Сыр']))
+    expect(page.find('.snackbar').exists()).toBe(false)
+  })
+
+  test('the personal group menu has only «Убрать отмеченные» and «Настройки»', async () => {
+    const page = await mountPage()
+    await page.find('[aria-label="Меню"]').trigger('click')
+    expect(page.findAll('[role=menuitem]').map((b) => b.text())).toEqual(['Убрать отмеченные', 'Настройки'])
+  })
+
+  test('the eye hides done items and shows the count; the choice is remembered', async () => {
+    const page = await mountPage()
+    await page.find('[aria-label="Скрыть отмеченные"]').trigger('click')
+    expect(texts(page)).toEqual(['Молоко'])
+    expect(page.text()).toContain('2 отмеченных скрыто')
+    expect(page.find('[aria-label="Скрыть отмеченные"]').classes()).toContain('on')
+    expect(localStorage.getItem('hideDone:p:shopping')).toBe('1')
+  })
+
+  test('adding and ticking write to the local db and the outbox', async () => {
+    const page = await mountPage()
+    await page.find('.add-row input').setValue('Яйца')
+    await page.find('.add-row').trigger('submit')
+    await vi.waitFor(() => expect(texts(page)).toContain('Яйца'))
+    expect((await db.outbox.toArray()).some((o) => o.kind === 'create')).toBe(true)
+
+    ;(page.findAll('input[type=checkbox]')[0]!.element as HTMLInputElement).click()
+    await vi.waitFor(async () => expect((await db.items.get('1'))!.done).toBe(true))
+  })
+
+  test('a chip badge counts other people\'s newer items; opening and leaving a group clears it', async () => {
+    const page = await mountPage()
+    const chip = () => page.findAll('.chip').find((c) => c.text().startsWith('Семья'))!
+    expect(chip().find('.badge').text()).toBe('1')
+    await chip().trigger('click')
+    // the item is dated in the future, so it stays "new" — use a past one to check clearing
+    await db.items.update('4', { created: '2020-01-01 00:00:00.000Z' })
+    await vi.waitFor(() => expect(chip().find('.badge').exists()).toBe(false))
+    expect(localStorage.getItem('lastSeen:f')).not.toBeNull()
+  })
+
+  test('the group menu offers rename and leave; leaving calls the API, syncs and returns to the personal group', async () => {
+    const page = await mountPage()
+    await page.findAll('.chip').find((c) => c.text().startsWith('Семья'))!.trigger('click')
+    await page.find('[aria-label="Меню"]').trigger('click')
+    expect(page.findAll('[role=menuitem]').map((b) => b.text())).toEqual([
+      'Убрать отмеченные', 'Участники и приглашение', 'Переименовать', 'Выйти из группы', 'Настройки',
+    ])
+    window.confirm = vi.fn(() => true)
+    await page.findAll('[role=menuitem]').find((b) => b.text() === 'Выйти из группы')!.trigger('click')
+    await flushPromises()
+    expect(pbMock.send).toHaveBeenCalledWith('/api/buylist/groups/f/leave', { method: 'POST' })
+    expect(syncNow).toHaveBeenCalled()
+    expect(useUi().currentGroup).toBe('p')
+  })
+
+  test('rename updates the group on the server and syncs, without a local write', async () => {
+    const update = vi.fn(async () => ({}))
+    pbMock.collection.mockReturnValueOnce({ update, create: vi.fn() })
+    window.prompt = vi.fn(() => 'Дом')
+    const page = await mountPage()
+    await page.findAll('.chip').find((c) => c.text().startsWith('Семья'))!.trigger('click')
+    await page.find('[aria-label="Меню"]').trigger('click')
+    await page.findAll('[role=menuitem]').find((b) => b.text() === 'Переименовать')!.trigger('click')
+    await flushPromises()
+    expect(update).toHaveBeenCalledWith('f', { name: 'Дом' })
+    expect(syncNow).toHaveBeenCalled()
+    expect((await db.groups.get('f'))!.name).toBe('Семья')
+  })
+})

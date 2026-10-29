@@ -21,3 +21,8 @@ export function startSession(): Promise<void> {
   })
   return loop.start()
 }
+
+/** Pulls everything and flushes the queue now (e.g. after a rename or leaving a group). No-op before the session started. */
+export function syncNow(): Promise<void> {
+  return loop ? loop.syncNow() : Promise.resolve()
+}

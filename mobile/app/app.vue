@@ -29,3 +29,8 @@ onMounted(async () => {
 <template>
   <NuxtPage />
 </template>
+
+<style>
+html, body { margin: 0; background: #f6f6f8; }
+body { font: 14px/1.35 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; -webkit-tap-highlight-color: transparent; }
+</style>
