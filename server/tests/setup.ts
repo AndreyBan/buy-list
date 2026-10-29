@@ -57,7 +57,12 @@ export function currentPb(): Pb {
   return current
 }
 
-export async function startPb(): Promise<Pb> {
+export interface StartOptions {
+  /** Base URL for BUYLIST_N8N_URL (default: a closed port, so nothing answers). */
+  n8nUrl?: string
+}
+
+export async function startPb(opts: StartOptions = {}): Promise<Pb> {
   if (!existsSync(BIN)) throw new Error(`${BIN} missing; run server/scripts/fetch-pocketbase.sh`)
   const dir = mkdtempSync(join(tmpdir(), 'buylist-pb-'))
   const mailLog = join(dir, 'mail.log')
@@ -72,7 +77,7 @@ export async function startPb(): Promise<Pb> {
     ...process.env,
     BUYLIST_SECRET: SECRET,
     PUBLIC_BASE_URL: 'http://test.local',
-    BUYLIST_N8N_URL: 'http://127.0.0.1:9', // stub: nothing listens here
+    BUYLIST_N8N_URL: opts.n8nUrl ?? 'http://127.0.0.1:9', // default: nothing listens here
     BUYLIST_MAIL_LOG: mailLog,
   }
 
