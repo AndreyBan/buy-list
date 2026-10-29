@@ -5,7 +5,7 @@ function fakeRecognizer(opts: { available?: boolean; failStart?: boolean } = {})
   let onPartial: (t: string) => void = () => {}
   let endCb: () => void = () => {}
   let errorCb: (e?: unknown) => void = () => {}
-  const state = { starts: 0, stops: 0, stopResult: '' }
+  const state = { starts: 0, stops: 0, aborts: 0, stopResult: '' }
   const rec: Recognizer = {
     async available() {
       return opts.available ?? true
@@ -18,6 +18,9 @@ function fakeRecognizer(opts: { available?: boolean; failStart?: boolean } = {})
     async stop() {
       state.stops++
       return state.stopResult
+    },
+    async abort() {
+      state.aborts++
     },
     onEnd(cb) {
       endCb = cb
@@ -166,7 +169,8 @@ describe('hold session', () => {
     await s.press()
     r.partial('молоко')
     await s.cancel()
-    expect(r.state.stops).toBe(1)
+    expect(r.state.aborts).toBe(1) // dropped at once, not waiting for a final text
+    expect(r.state.stops).toBe(0)
     expect(await s.release()).toBeNull()
     expect(s.partial.value).toBe('')
   })

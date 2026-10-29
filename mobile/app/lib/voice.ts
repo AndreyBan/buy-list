@@ -1,7 +1,22 @@
 import { ref, type Ref } from 'vue'
 import { SpeechRecognition } from '@capacitor-community/speech-recognition'
 import { VoiceRecorder } from 'capacitor-voice-recorder'
+import { Network } from '@capacitor/network'
 import type { PluginListenerHandle } from '@capacitor/core'
+
+/** Every timing of the voice path in one place, to be tuned on a real device (Task 14). Read at call time, so it can be changed live. */
+export const VOICE_TIMING = {
+  /** How often the recognizer wrapper asks the plugin whether it is still listening. */
+  pollMs: 120,
+  /** The engine ended after producing some text: how long to wait for the final text. */
+  graceMs: 400,
+  /** The engine ended after speech began but before any text arrived: the final text is still on its way, wait longer. */
+  graceStartedMs: 1500,
+  /** After our own stop(): how long to wait for the final text event. */
+  finalWaitMs: 700,
+  /** MicButton cancels a hold that lasts longer than this (a lost pointer event must not leave the mic open). */
+  holdMaxMs: 60_000,
+}
 
 export type VoiceResult = { text: string } | { audio: string; format: string }
 
@@ -10,8 +25,10 @@ export interface Recognizer {
   available(): Promise<boolean>
   /** Starts listening; `onPartial` gets the best text of this listening run so far (not just the new words). */
   start(onPartial: (text: string) => void): Promise<void>
-  /** Stops listening and returns the final text of the run. */
+  /** Stops listening and returns the final text of the run (waits for it if speech was heard). */
   stop(): Promise<string>
+  /** Stops listening at once and drops whatever was heard. */
+  abort(): Promise<void>
   /** The run finished by itself (the user paused) after it had produced some text. */
   onEnd(cb: () => void): void
   /** The run failed, or finished without producing any text. */
@@ -43,7 +60,7 @@ const join = (parts: string[]) => parts.map((p) => p.trim()).filter(Boolean).joi
  * (`serial`), so a release that arrives while `press` is still starting the engine, or an "ended" event
  * that races with `release`, cannot interleave.
  */
-export function createHoldSession(rec: Recognizer, recorder: Recorder): HoldSession {
+export function createHoldSession(rec: Recognizer, recorder: Recorder, online: () => Promise<boolean> = async () => true): HoldSession {
   const partial = ref('')
   const mode = ref<'recognizer' | 'recorder'>('recognizer')
 
@@ -76,7 +93,7 @@ export function createHoldSession(rec: Recognizer, recorder: Recorder): HoldSess
 
   async function toRecorder(): Promise<void> {
     stopping = true
-    await rec.stop().catch(() => '')
+    await rec.abort().catch(() => {}) // nothing worth waiting for: the recorder must start without delay
     stopping = false
     mode.value = 'recorder'
     await recorder.start()
@@ -118,7 +135,8 @@ export function createHoldSession(rec: Recognizer, recorder: Recorder): HoldSess
         try {
           let ok = false
           mode.value = 'recognizer'
-          if (await rec.available().catch(() => false)) {
+          // Offline there is no point in trying the recognizer (Google's needs a connection or a language pack).
+          if ((await online().catch(() => true)) && (await rec.available().catch(() => false))) {
             try {
               await rec.start(onPartial)
               ok = true
@@ -159,7 +177,7 @@ export function createHoldSession(rec: Recognizer, recorder: Recorder): HoldSess
         try {
           if (mode.value === 'recognizer') {
             stopping = true
-            await rec.stop().catch(() => '')
+            await rec.abort().catch(() => {})
           } else {
             await recorder.cancel().catch(() => {})
           }
@@ -203,14 +221,12 @@ async function ensureRecordPermission(): Promise<void> {
  * So an end is detected from the `stopped` event or by polling `isListening()`, after a short grace period for the final text.
  */
 export function createRecognizer(): Recognizer {
-  const GRACE_MS = 400
-  const POLL_MS = 400
-  const FINAL_WAIT_MS = 700
-
   let endCb: () => void = () => {}
   let errorCb: (e?: unknown) => void = () => {}
   let run = 0 // identifies the listening run; late events of an older run are ignored
   let last = ''
+  let started = false // the engine heard speech begin (listeningState 'started')
+  let ended = false // the run finished by itself and has been reported
   let stopping = false
   let handles: PluginListenerHandle[] = []
   let poll: ReturnType<typeof setInterval> | undefined
@@ -220,6 +236,7 @@ export function createRecognizer(): Recognizer {
   const cleanup = () => {
     clearInterval(poll)
     clearTimeout(ending)
+    ending = undefined
     handles.forEach((h) => void h.remove())
     handles = []
   }
@@ -238,16 +255,22 @@ export function createRecognizer(): Recognizer {
       cleanup()
       const mine = ++run
       last = ''
+      started = false
+      ended = false
       stopping = false
 
       const scheduleEnd = () => {
         if (ending || mine !== run || stopping) return
+        // No speech heard at all: the engine failed (no pack, no network, nothing said) - report at once.
+        // Speech began but no text yet: the final result is still coming, give it time.
+        const wait = last ? VOICE_TIMING.graceMs : started ? VOICE_TIMING.graceStartedMs : 0
         ending = setTimeout(() => {
           cleanup()
           if (mine !== run) return
+          ended = true
           if (last) endCb()
           else errorCb(new Error('recognizer ended without text'))
-        }, GRACE_MS)
+        }, wait)
       }
 
       handles.push(
@@ -259,7 +282,9 @@ export function createRecognizer(): Recognizer {
           finalSeen?.()
         }),
         await SpeechRecognition.addListener('listeningState', (s) => {
-          if (s.status === 'stopped') scheduleEnd()
+          if (mine !== run) return
+          if (s.status === 'started') started = true
+          else scheduleEnd()
         }),
       )
       await SpeechRecognition.start({ language: 'ru-RU', maxResults: 1, partialResults: true, popup: false })
@@ -269,23 +294,34 @@ export function createRecognizer(): Recognizer {
             if (!s.listening) scheduleEnd()
           })
           .catch(() => {})
-      }, POLL_MS)
+      }, VOICE_TIMING.pollMs)
     },
 
     async stop() {
+      if (ended) return last
       stopping = true
       clearInterval(poll)
       clearTimeout(ending)
-      const waitForFinal = new Promise<void>((resolve) => {
-        finalSeen = resolve
-        setTimeout(resolve, FINAL_WAIT_MS)
-      })
       SpeechRecognition.stop().catch(() => {}) // never resolves on Android, do not await
-      await waitForFinal
-      finalSeen = undefined
+      // Wait for the final text only if there is something to wait for: speech was heard.
+      if (started || last) {
+        await new Promise<void>((resolve) => {
+          finalSeen = resolve
+          setTimeout(resolve, VOICE_TIMING.finalWaitMs)
+        })
+        finalSeen = undefined
+      }
       run++
       cleanup()
       return last
+    },
+
+    async abort() {
+      stopping = true
+      run++
+      cleanup()
+      finalSeen?.()
+      SpeechRecognition.stop().catch(() => {})
     },
 
     onEnd(cb) {
@@ -294,6 +330,15 @@ export function createRecognizer(): Recognizer {
     onError(cb) {
       errorCb = cb
     },
+  }
+}
+
+/** True unless the device reports no connection. */
+export async function isOnline(): Promise<boolean> {
+  try {
+    return (await Network.getStatus()).connected
+  } catch {
+    return true
   }
 }
 

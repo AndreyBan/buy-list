@@ -4,7 +4,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { ref } from 'vue'
 import { openDb, type BuylistDB } from '../app/lib/db'
-import type { HoldSession, VoiceResult } from '../app/lib/voice'
+import { VOICE_TIMING, type HoldSession, type VoiceResult } from '../app/lib/voice'
 
 let db: BuylistDB
 const flushVoiceJobs = vi.hoisted(() => vi.fn(async () => {}))
@@ -127,6 +127,114 @@ describe('MicButton', () => {
   test('without a group the button is disabled', () => {
     const w = mount(MicButton, { props: { group: '', session: fakeSession().session } })
     expect(w.find('button').attributes('disabled')).toBeDefined()
+  })
+})
+
+describe('MicButton safety nets (a lost pointer event must not leave the mic open or the button dead)', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    Object.defineProperty(document, 'hidden', { configurable: true, value: false })
+  })
+
+  const holdThenLose = async (props: Record<string, unknown> = {}) => {
+    const fs = fakeSession()
+    const w = mount(MicButton, { props: { group: 'g1', session: fs.session, ...props }, attachTo: document.body })
+    await w.find('button').trigger('pointerdown', ev(100))
+    expect(w.find('.panel').exists()).toBe(true)
+    return { ...fs, w }
+  }
+
+  const buttonIsAlive = async (w: ReturnType<typeof mount>, calls: string[]) => {
+    calls.length = 0
+    await w.find('button').trigger('pointerdown', { pointerId: 2, clientX: 100 })
+    expect(calls).toEqual(['press'])
+    await w.find('button').trigger('pointerup', { pointerId: 2, clientX: 100 })
+    await flushPromises()
+    expect(calls).toEqual(['press', 'release'])
+  }
+
+  test('a hold that lasts too long is cancelled by the watchdog and the button works again', async () => {
+    vi.useFakeTimers()
+    const { w, calls } = await holdThenLose()
+    await vi.advanceTimersByTimeAsync(VOICE_TIMING.holdMaxMs + 10)
+    expect(calls).toEqual(['press', 'cancel'])
+    expect(w.find('.panel').exists()).toBe(false)
+    vi.useRealTimers()
+    await buttonIsAlive(w, calls)
+    w.unmount()
+  })
+
+  test('a normal release stops the watchdog: no late cancel', async () => {
+    vi.useFakeTimers()
+    const { w, calls } = await holdThenLose()
+    await w.find('button').trigger('pointerup', ev(100))
+    await vi.advanceTimersByTimeAsync(VOICE_TIMING.holdMaxMs * 2)
+    expect(calls).toEqual(['press', 'release'])
+    w.unmount()
+  })
+
+  test('the app going to the background cancels the hold', async () => {
+    const { w, calls } = await holdThenLose()
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true })
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+    expect(calls).toEqual(['press', 'cancel'])
+    expect(w.find('.panel').exists()).toBe(false)
+    Object.defineProperty(document, 'hidden', { configurable: true, value: false })
+    await buttonIsAlive(w, calls)
+    w.unmount()
+  })
+
+  test('window blur (e.g. the permission prompt) cancels the hold', async () => {
+    const { w, calls } = await holdThenLose()
+    window.dispatchEvent(new Event('blur'))
+    await flushPromises()
+    expect(calls).toEqual(['press', 'cancel'])
+    w.unmount()
+  })
+
+  test('losing the pointer capture cancels the hold', async () => {
+    const { w, calls } = await holdThenLose()
+    await w.find('button').trigger('lostpointercapture', ev(100))
+    await flushPromises()
+    expect(calls).toEqual(['press', 'cancel'])
+    w.unmount()
+  })
+
+  test('lostpointercapture after a normal pointerup is not a second cancel', async () => {
+    const { w, calls } = await holdThenLose()
+    await w.find('button').trigger('pointerup', ev(100))
+    await w.find('button').trigger('lostpointercapture', ev(100))
+    await flushPromises()
+    expect(calls).toEqual(['press', 'release'])
+    w.unmount()
+  })
+
+  test('the button becoming disabled mid-hold (no group any more) cancels the hold', async () => {
+    const { w, calls } = await holdThenLose()
+    await w.setProps({ group: '' })
+    await flushPromises()
+    expect(calls).toEqual(['press', 'cancel'])
+    w.unmount()
+  })
+
+  test('unmounting mid-hold cancels', async () => {
+    const { w, calls } = await holdThenLose()
+    w.unmount()
+    await flushPromises()
+    expect(calls).toEqual(['press', 'cancel'])
+  })
+
+  test('a failed press frees the button at once, without waiting for a release that may never come', async () => {
+    const { session, calls } = fakeSession(null, new Error('denied'))
+    const w = mount(MicButton, { props: { group: 'g1', session }, attachTo: document.body })
+    await w.find('button').trigger('pointerdown', ev(100))
+    await flushPromises()
+    expect(w.find('.panel').exists()).toBe(false)
+    calls.length = 0
+    await w.find('button').trigger('pointerdown', { pointerId: 2, clientX: 100 })
+    expect(calls).toEqual(['press'])
+    w.unmount()
   })
 })
 
