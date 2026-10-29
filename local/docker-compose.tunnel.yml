@@ -1,0 +1,18 @@
+# Дополнение к ~/Рабочий стол/Проекты/n8n/docker-compose.yml для локальной разработки:
+# поднимает HTTPS-туннель Cloudflare и подставляет его адрес в WEBHOOK_URL.
+# Запускается через ./tunnel-up.sh, руками обычно не нужен.
+services:
+  n8n:
+    environment:
+      - WEBHOOK_URL=${WEBHOOK_URL:-http://localhost:5678/}
+      # с n8n 2.x основная переменная; WEBHOOK_URL оставлен для старых версий
+      - N8N_WEBHOOK_URL=${WEBHOOK_URL:-http://localhost:5678/}
+      # n8n за прокси: без этого в логах сыпятся предупреждения про X-Forwarded-For
+      - N8N_PROXY_HOPS=1
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: n8n-tunnel
+    restart: unless-stopped
+    # QUIC (UDP) до Cloudflare у этого провайдера обрывается, поэтому HTTP/2 поверх TCP
+    command: tunnel --no-autoupdate --protocol http2 --url http://n8n:5678

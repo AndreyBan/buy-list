@@ -1,0 +1,11 @@
+node_modules/
+.idea/
+server/bin/
+server/pb_data/
+server/.env*
+!server/.env.example
+mobile/.nuxt/
+mobile/.output/
+mobile/android/app/build/
+.superpowers/
+*.keystore

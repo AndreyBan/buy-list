@@ -1,0 +1,701 @@
+{
+  "name": "Buy list: голос → чек-лист",
+  "nodes": [
+    {
+      "parameters": {
+        "updates": [
+          "message",
+          "callback_query"
+        ],
+        "additionalFields": {}
+      },
+      "id": "a1000000-0000-4000-8000-000000000001",
+      "name": "Telegram Trigger",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ],
+      "webhookId": "b1000000-0000-4000-8000-000000000001",
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "Telegram Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Разбирает входящее обновление Telegram и решает, что с ним делать.\n// Чаты, где работает бот: твоя личка и/или общая группа (у группы id отрицательный).\n// id чата бот пришлёт в ответ на /start. Пока список пустой — бот отвечает везде.\nconst ALLOWED_CHATS = [];\n\nconst u = $input.first().json;\nconst chat = u.message?.chat ?? u.callback_query?.message?.chat;\nconst from = u.message?.from ?? u.callback_query?.from;\nif (!chat || !from || from.is_bot || (ALLOWED_CHATS.length && !ALLOWED_CHATS.includes(chat.id))) {\n  return [{ json: { kind: 'ignore' } }];\n}\n\nif (u.callback_query) {\n  const cq = u.callback_query;\n  return [{ json: {\n    kind: 'callback',\n    chat_id: chat.id,\n    message_id: cq.message.message_id,\n    callback_id: cq.id,\n    data: cq.data ?? '',\n    keyboard: cq.message.reply_markup?.inline_keyboard ?? [],\n  } }];\n}\n\nconst m = u.message;\nconst audio = m.voice ?? m.audio;\nif (audio) {\n  return [{ json: { kind: 'voice', chat_id: chat.id, file_id: audio.file_id } }];\n}\n// в группе приходит как /start@имя_бота\nif (m.text?.startsWith('/start')) {\n  return [{ json: { kind: 'start', chat_id: chat.id, chat_type: chat.type } }];\n}\nif (m.text) {\n  return [{ json: { kind: 'text', chat_id: chat.id, text: m.text } }];\n}\nreturn [{ json: { kind: 'ignore' } }];"
+      },
+      "id": "a1000000-0000-4000-8000-000000000002",
+      "name": "Router",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "c1000000-0000-4000-8000-000000000001",
+                    "leftValue": "={{ $json.kind }}",
+                    "rightValue": "voice",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "voice"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "c1000000-0000-4000-8000-000000000002",
+                    "leftValue": "={{ $json.kind }}",
+                    "rightValue": "text",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "text"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "c1000000-0000-4000-8000-000000000003",
+                    "leftValue": "={{ $json.kind }}",
+                    "rightValue": "callback",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "callback"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "c1000000-0000-4000-8000-000000000004",
+                    "leftValue": "={{ $json.kind }}",
+                    "rightValue": "start",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "start"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "a1000000-0000-4000-8000-000000000003",
+      "name": "Switch",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "file",
+        "fileId": "={{ $json.file_id }}",
+        "additionalFields": {}
+      },
+      "id": "a1000000-0000-4000-8000-000000000004",
+      "name": "Скачать голосовое",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        680,
+        100
+      ],
+      "webhookId": "b1000000-0000-4000-8000-000000000004",
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "Telegram Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "binaryToPropery",
+        "options": {}
+      },
+      "id": "a1000000-0000-4000-8000-000000000005",
+      "name": "Аудио в base64",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [
+        900,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://routerai.ru/api/v1/audio/transcriptions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: 'openai/whisper-large-v3', language: 'ru', input_audio: { data: $json.data, format: 'ogg' } }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "a1000000-0000-4000-8000-000000000006",
+      "name": "Распознать речь (RouterAI)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1120,
+        100
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "RouterAI"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "d1000000-0000-4000-8000-000000000001",
+              "name": "chat_id",
+              "value": "={{ $json.chat_id ?? $('Router').first().json.chat_id }}",
+              "type": "number"
+            },
+            {
+              "id": "d1000000-0000-4000-8000-000000000002",
+              "name": "text",
+              "value": "={{ $json.text }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "a1000000-0000-4000-8000-000000000007",
+      "name": "Input",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1340,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://routerai.ru/api/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  model: '~deepseek/deepseek-v4-flash-latest',\n  temperature: 0,\n  messages: [\n    { role: 'system', content: \"Ты превращаешь надиктованный текст в пункты чек-листа.\\n\\n1. Разбей текст на отдельные пункты. Исправь ошибки распознавания речи, убери слова-паразиты и вводные («так», «ещё», «не забыть», «надо купить»). Объедини дубли.\\n2. Количество и уточнения оставь в пункте: «Молоко 2 л», «Яйца 10 шт», «Позвонить маме вечером». Пункт начинай с заглавной буквы.\\n3. Для каждого пункта укажи list: \\\"shopping\\\" — если это нужно купить, \\\"todo\\\" — если это нужно сделать.\\n4. Для покупок укажи category из списка: Овощи и фрукты, Молочное и яйца, Мясо и рыба, Хлеб и выпечка, Бакалея, Напитки, Замороженное, Сладкое и снеки, Бытовая химия, Гигиена, Аптека, Для дома, Другое. Для дел category = \\\"Дела\\\".\\n5. Команды. Если человек явно просит что-то сделать со списком целиком, добавь команду в commands, а не в items:\\n   - «закрой / заверши / удали / очисти список», «список готов», «всё купил», «всё сделал», «начни новый список» → action \\\"finish\\\";\\n   - «убери отмеченное / купленное / сделанное / вычеркнутое» → action \\\"clear\\\".\\n   У команды укажи list: \\\"shopping\\\" — если речь о покупках, продуктах, магазине; \\\"todo\\\" — если о делах, задачах; null — если список не назван.\\n   Слова внутри пунктов — не команды: «Очиститель для плиты», «Средство для очистки труб», «Удалить зуб» — это пункты.\\n\\nОтветь ТОЛЬКО JSON без пояснений и без markdown. Если команд или пунктов нет — пустой массив:\\n{\\\"commands\\\":[{\\\"action\\\":\\\"finish\\\",\\\"list\\\":\\\"shopping\\\"}],\\\"items\\\":[{\\\"text\\\":\\\"...\\\",\\\"list\\\":\\\"shopping\\\",\\\"category\\\":\\\"...\\\"}]}\" },\n    { role: 'user', content: $json.text }\n  ]\n}) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "a1000000-0000-4000-8000-000000000008",
+      "name": "Разобрать список (RouterAI)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1560,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "RouterAI"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Выполняет голосовые команды («закрой список покупок», «убери отмеченное»),\n// затем сливает новые пункты с активными списками чата (покупки и дела — отдельно)\n// и готовит сообщения. Списки хранятся в памяти workflow (static data):\n// читает их этот узел, записывает узел «Запомнить список» после отправки.\n// Память сохраняется только в опубликованном режиме, не при Execute workflow.\n// render() и keyboard() продублированы в узле «Отметить пункт» — меняй оба.\nconst CATEGORIES = ['Овощи и фрукты', 'Молочное и яйца', 'Мясо и рыба', 'Хлеб и выпечка', 'Бакалея', 'Напитки', 'Замороженное', 'Сладкое и снеки', 'Бытовая химия', 'Гигиена', 'Аптека', 'Для дома', 'Другое'];\nconst TYPES = ['shopping', 'todo'];\nconst TITLES = { shopping: '🛒 <b>Покупки</b>', todo: '📝 <b>Дела</b>' };\nconst NAMES = { shopping: 'Список покупок', todo: 'Список дел' };\n\nconst esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst key = (s) => String(s).toLowerCase().replace(/ё/g, 'е').replace(/[^\\p{L}\\p{N}]+/gu, ' ').trim();\n\nfunction render(type, list) {\n  const left = list.items.filter((i) => !i.done).length;\n  let text = `${TITLES[type]} · осталось ${left} из ${list.items.length}`;\n  if (list.added?.length) text += `\\n\\n<i>➕ ${esc(list.added.join(', ').slice(0, 600))}</i>`;\n  else if (list.note) text += `\\n\\n<i>${esc(list.note)}</i>`;\n  else text += '\\n\\n<i>Всё это уже есть в списке</i>';\n  return text + '\\n\\nНажми на пункт, чтобы отметить.';\n}\n\nfunction keyboard(type, items) {\n  const rows = [];\n  let category = null;\n  for (const it of items) {\n    if (type === 'shopping' && it.category !== category) {\n      rows.push([{ text: `— ${it.category} —`, callback_data: 'noop' }]);\n      category = it.category;\n    }\n    rows.push([{ text: `${it.done ? '✅' : '⬜'} ${it.text}`, callback_data: `t|${it.id}` }]);\n  }\n  rows.push([\n    { text: '🧹 Убрать отмеченные', callback_data: 'clear' },\n    { text: '✔️ Завершить', callback_data: 'finish' },\n  ]);\n  return rows;\n}\n\n// итог закрытого списка: остаётся в прошлом сообщении вместо кнопок\nfunction summary(type, list, status) {\n  const lines = list.items.map((i) => `${i.done ? '✅' : '⬜'} ${esc(i.text)}`).join('\\n');\n  return `${TITLES[type]} · ${status}${lines ? `\\n\\n${lines}` : ''}`;\n}\n\nconst { chat_id, text: source } = $('Input').first().json;\n// рабочая копия: память меняет только «Запомнить список», после успешной отправки\nconst active = JSON.parse(JSON.stringify($getWorkflowStaticData('global').chats?.[chat_id] ?? {}));\nconst reply = (text) => ({ json: { chat_id, body: { chat_id, parse_mode: 'HTML', text } } });\n\nlet raw = $input.first().json.choices?.[0]?.message?.content ?? '';\nraw = raw.replace(/^```(?:json)?\\s*/i, '').replace(/```\\s*$/, '').trim();\n\nlet parsed;\ntry {\n  parsed = JSON.parse(raw);\n} catch (e) {\n  return [reply(`😕 Не смог разобрать список.\\n\\n<b>Распознал:</b> ${esc(source)}\\n\\n<b>Ответ модели:</b> ${esc(raw.slice(0, 2500))}`)];\n}\n\nconst commands = (parsed.commands ?? []).filter((c) => c && ['finish', 'clear'].includes(c.action));\nconst incoming = (parsed.items ?? []).filter((it) => it?.text);\nif (!incoming.length && !commands.length) {\n  return [reply(`🤔 Не нашёл в сообщении пунктов.\\n\\n<i>🎙 ${esc(source.slice(0, 500))}</i>`)];\n}\n\nconst out = [];\nconst close = (type, list, status, confirm) => out.push({ json: {\n  chat_id,\n  type,\n  action: 'close',\n  old_message_id: list.message_id,\n  old_text: summary(type, list, status),\n  body: { chat_id, parse_mode: 'HTML', text: confirm },\n} });\n// списки, которые после команды нужно переотправить без новых пунктов\nconst resend = new Set();\n\nfor (const c of commands) {\n  let type = TYPES.includes(c.list) ? c.list : null;\n  if (!type) {\n    // список не назван: если открыт один — он и есть, иначе переспросим\n    const open = TYPES.filter((t) => active[t]);\n    if (open.length !== 1) {\n      out.push(reply(open.length\n        ? '🤔 Какой список: покупки или дела? Скажи, например, «закрой список покупок».'\n        : '🤷 Открытых списков нет.'));\n      continue;\n    }\n    type = open[0];\n  }\n\n  const list = active[type];\n  if (!list) {\n    out.push(reply(`🤷 ${NAMES[type]} уже закрыт.`));\n    continue;\n  }\n\n  if (c.action === 'finish') {\n    close(type, list, 'завершён ✔️', `✔️ ${NAMES[type]} завершён.`);\n    delete active[type];\n    continue;\n  }\n\n  // clear\n  const left = list.items.filter((i) => !i.done);\n  if (left.length === list.items.length) {\n    out.push(reply(`🤷 ${NAMES[type]}: отмеченных пунктов нет, убирать нечего.`));\n  } else if (!left.length) {\n    close(type, list, 'всё готово ✅', `🧹 ${NAMES[type]}: всё отмеченное убрано, список закрыт.`);\n    delete active[type];\n  } else {\n    list.items = left;\n    list.added = [];\n    list.note = '🧹 Отмеченное убрано';\n    resend.add(type);\n  }\n}\n\nconst listOf = (it) => (it.list === 'todo' || it.category === 'Дела' ? 'todo' : 'shopping');\n\nfor (const type of TYPES) {\n  const add = incoming.filter((it) => listOf(it) === type);\n  if (!add.length && !resend.has(type)) continue;\n\n  const prev = active[type];\n  const list = prev ?? { seq: 0, items: [] };\n  const old_message_id = prev?.message_id ?? null;\n  delete list.message_id;\n\n  if (add.length) {\n    list.added = [];\n    delete list.note;\n  }\n  for (const it of add) {\n    const text = String(it.text).trim().slice(0, 60);\n    const same = list.items.find((x) => key(x.text) === key(text));\n    if (same) {\n      // уже в списке; если был отмечен — нужен снова\n      if (same.done) {\n        same.done = false;\n        list.added.push(same.text);\n      }\n      continue;\n    }\n    const category = type === 'shopping' ? (CATEGORIES.includes(it.category) ? it.category : 'Другое') : null;\n    list.items.push({ id: ++list.seq, text, category, done: false });\n    list.added.push(text);\n  }\n  if (type === 'shopping') {\n    list.items.sort((a, b) => CATEGORIES.indexOf(a.category) - CATEGORIES.indexOf(b.category));\n  }\n\n  out.push({ json: {\n    chat_id,\n    type,\n    action: 'list',\n    old_message_id,\n    old_text: type === 'shopping' ? '🛒 Список покупок обновлён ⬇️' : '📝 Список дел обновлён ⬇️',\n    list,\n    body: { chat_id, parse_mode: 'HTML', text: render(type, list), reply_markup: { inline_keyboard: keyboard(type, list.items) } },\n  } });\n}\nreturn out;"
+      },
+      "id": "a1000000-0000-4000-8000-000000000009",
+      "name": "Собрать чек-лист",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1780,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.telegram.org/botYOUR_BOT_TOKEN/sendMessage",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {}
+      },
+      "id": "a1000000-0000-4000-8000-000000000010",
+      "name": "Отправить чек-лист",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2000,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Нажатие на кнопку списка: отметить пункт, убрать отмеченные или завершить список.\n// Состояние берётся из памяти workflow; render() и keyboard() — как в «Собрать чек-лист».\nconst TITLES = { shopping: '🛒 <b>Покупки</b>', todo: '📝 <b>Дела</b>' };\n\nconst esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n\nfunction render(type, list) {\n  const left = list.items.filter((i) => !i.done).length;\n  let text = `${TITLES[type]} · осталось ${left} из ${list.items.length}`;\n  if (list.added?.length) text += `\\n\\n<i>➕ ${esc(list.added.join(', ').slice(0, 600))}</i>`;\n  else if (list.note) text += `\\n\\n<i>${esc(list.note)}</i>`;\n  else text += '\\n\\n<i>Всё это уже есть в списке</i>';\n  return text + '\\n\\nНажми на пункт, чтобы отметить.';\n}\n\nfunction keyboard(type, items) {\n  const rows = [];\n  let category = null;\n  for (const it of items) {\n    if (type === 'shopping' && it.category !== category) {\n      rows.push([{ text: `— ${it.category} —`, callback_data: 'noop' }]);\n      category = it.category;\n    }\n    rows.push([{ text: `${it.done ? '✅' : '⬜'} ${it.text}`, callback_data: `t|${it.id}` }]);\n  }\n  rows.push([\n    { text: '🧹 Убрать отмеченные', callback_data: 'clear' },\n    { text: '✔️ Завершить', callback_data: 'finish' },\n  ]);\n  return rows;\n}\n\nconst r = $('Router').first().json;\nconst edit = (method, body) => [{ json: { method, body: { chat_id: r.chat_id, message_id: r.message_id, ...body } } }];\n\nconst chat = $getWorkflowStaticData('global').chats?.[r.chat_id];\nconst type = chat && ['shopping', 'todo'].find((t) => chat[t]?.message_id === r.message_id);\n\nif (!type) {\n  // Списка нет в памяти (отправлен до обновления): работаем только с кнопками сообщения.\n  const before = JSON.stringify(r.keyboard);\n  let keyboard = r.keyboard;\n  if (r.data.startsWith('t|')) {\n    keyboard = keyboard.map((row) => row.map((b) => {\n      if (b.callback_data !== r.data) return b;\n      const text = b.text.startsWith('✅') ? b.text.replace(/^✅/, '⬜') : b.text.replace(/^⬜/, '✅');\n      return { ...b, text };\n    }));\n  } else if (r.data === 'clear') {\n    keyboard = keyboard.filter((row) => !row[0].text.startsWith('✅'));\n    keyboard = keyboard.filter((row, i) => {\n      if (row[0].callback_data !== 'noop') return true;\n      const next = keyboard[i + 1]?.[0]?.callback_data;\n      return next && next !== 'noop' && next !== 'clear';\n    });\n  } else if (r.data === 'finish') {\n    keyboard = [];\n  }\n  // без изменений Telegram ответил бы «message is not modified»\n  if (JSON.stringify(keyboard) === before) return [];\n  return edit('editMessageReplyMarkup', { reply_markup: { inline_keyboard: keyboard } });\n}\n\nconst list = chat[type];\nif (r.data.startsWith('t|')) {\n  const item = list.items.find((i) => `t|${i.id}` === r.data);\n  if (!item) return [];\n  item.done = !item.done;\n} else if (r.data === 'clear') {\n  if (!list.items.some((i) => i.done)) return [];\n  list.items = list.items.filter((i) => !i.done);\n  if (!list.items.length) {\n    delete chat[type];\n    return edit('editMessageText', { parse_mode: 'HTML', text: `${TITLES[type]} · всё готово ✅`, reply_markup: { inline_keyboard: [] } });\n  }\n} else if (r.data === 'finish') {\n  delete chat[type];\n  const lines = list.items.map((i) => `${i.done ? '✅' : '⬜'} ${esc(i.text)}`).join('\\n');\n  return edit('editMessageText', { parse_mode: 'HTML', text: `${TITLES[type]} · завершён ✔️\\n\\n${lines}`, reply_markup: { inline_keyboard: [] } });\n} else {\n  return []; // заголовок категории\n}\n\nreturn edit('editMessageText', { parse_mode: 'HTML', text: render(type, list), reply_markup: { inline_keyboard: keyboard(type, list.items) } });"
+      },
+      "id": "a1000000-0000-4000-8000-000000000011",
+      "name": "Отметить пункт",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        500
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/botYOUR_BOT_TOKEN/{{ $json.method }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {}
+      },
+      "id": "a1000000-0000-4000-8000-000000000012",
+      "name": "Обновить кнопки",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1120,
+        500
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "callback",
+        "queryId": "={{ $('Router').first().json.callback_id }}",
+        "additionalFields": {}
+      },
+      "id": "a1000000-0000-4000-8000-000000000013",
+      "name": "Ответить на нажатие",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        680,
+        500
+      ],
+      "onError": "continueRegularOutput",
+      "webhookId": "b1000000-0000-4000-8000-000000000013",
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "Telegram Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ `Привет! Пришли голосовое или текст со списком покупок или дел — верну чек-лист.\\n\\nid этого чата: <code>${$json.chat_id}</code>\\nВпиши его в <code>ALLOWED_CHATS</code> в узле Router, чтобы бот работал только здесь.${$json.chat_type === 'private' ? '' : '\\n\\nВ группе чек-лист и отметки видны всем участникам.'}` }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "a1000000-0000-4000-8000-000000000014",
+      "name": "Приветствие",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        680,
+        700
+      ],
+      "webhookId": "b1000000-0000-4000-8000-000000000014",
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "Telegram Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "alice-buylist",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "a1000000-0000-4000-8000-000000000015",
+      "name": "Алиса Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        900
+      ],
+      "webhookId": "b1000000-0000-4000-8000-000000000015"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Навык Алисы: забираем фразу, сразу отвечаем голосом, список уходит в Telegram.\n// Впиши chat id своего чата с ботом (совпадает с user id из /start).\nconst OWNER_CHAT_ID = 0;\n// Необязательно: id навыка из консоли Яндекс Диалогов, чтобы чужие запросы отбрасывались.\nconst SKILL_ID = '';\n\nconst req = $input.first().json.body ?? {};\nconst version = req.version ?? '1.0';\nconst utterance = (req.request?.original_utterance ?? '').trim();\n\nif (SKILL_ID && req.session?.skill_id !== SKILL_ID) {\n  return [{ json: { version, reply: 'Нет доступа.', end_session: true, text: '' } }];\n}\nif (!utterance || utterance.toLowerCase() === 'ping') {\n  return [{ json: { version, reply: 'Продиктуй список покупок или дел.', end_session: false, text: '' } }];\n}\nreturn [{ json: { version, reply: 'Принято. Ответ пришлю в Телеграм.', end_session: true, text: utterance, chat_id: OWNER_CHAT_ID } }];"
+      },
+      "id": "a1000000-0000-4000-8000-000000000016",
+      "name": "Разобрать запрос Алисы",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        900
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ version: $json.version, response: { text: $json.reply, end_session: $json.end_session } }) }}",
+        "options": {}
+      },
+      "id": "a1000000-0000-4000-8000-000000000017",
+      "name": "Ответить Алисе",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        440,
+        900
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Дальше идём только если Алиса прислала список.\nconst j = $input.first().json;\nif (!j.text) return [];\nreturn [{ json: { chat_id: j.chat_id, text: j.text } }];"
+      },
+      "id": "a1000000-0000-4000-8000-000000000018",
+      "name": "Есть список?",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        680,
+        900
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Записывает списки в память workflow после успешной отправки и готовит правку\n// прошлого сообщения со списком: «обновлён ⬇️» или итог закрытого списка.\nconst state = $getWorkflowStaticData('global');\nstate.chats ??= {};\nconst plans = $('Собрать чек-лист').all();\n\nconst out = [];\n$input.all().forEach((res, i) => {\n  const plan = plans[i]?.json;\n  const message_id = res.json.result?.message_id;\n  if (!plan?.type || !message_id) return;\n\n  const chat = (state.chats[plan.chat_id] ??= {});\n  if (plan.action === 'close') delete chat[plan.type];\n  else chat[plan.type] = { ...plan.list, message_id };\n\n  if (plan.old_message_id && plan.old_message_id !== message_id) {\n    out.push({ json: { chat_id: plan.chat_id, message_id: plan.old_message_id, text: plan.old_text } });\n  }\n});\nreturn out;"
+      },
+      "id": "a1000000-0000-4000-8000-000000000019",
+      "name": "Запомнить список",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "editMessageText",
+        "messageType": "message",
+        "chatId": "={{ $json.chat_id }}",
+        "messageId": "={{ $json.message_id }}",
+        "replyMarkup": "none",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "a1000000-0000-4000-8000-000000000020",
+      "name": "Пометить старый",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2440,
+        300
+      ],
+      "webhookId": "b1000000-0000-4000-8000-000000000020",
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "Telegram Bot"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "Router",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Router": {
+      "main": [
+        [
+          {
+            "node": "Switch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch": {
+      "main": [
+        [
+          {
+            "node": "Скачать голосовое",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Input",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ответить на нажатие",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Приветствие",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Скачать голосовое": {
+      "main": [
+        [
+          {
+            "node": "Аудио в base64",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Аудио в base64": {
+      "main": [
+        [
+          {
+            "node": "Распознать речь (RouterAI)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Распознать речь (RouterAI)": {
+      "main": [
+        [
+          {
+            "node": "Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Input": {
+      "main": [
+        [
+          {
+            "node": "Разобрать список (RouterAI)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Разобрать список (RouterAI)": {
+      "main": [
+        [
+          {
+            "node": "Собрать чек-лист",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Собрать чек-лист": {
+      "main": [
+        [
+          {
+            "node": "Отправить чек-лист",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Отметить пункт": {
+      "main": [
+        [
+          {
+            "node": "Обновить кнопки",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Алиса Webhook": {
+      "main": [
+        [
+          {
+            "node": "Разобрать запрос Алисы",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Разобрать запрос Алисы": {
+      "main": [
+        [
+          {
+            "node": "Ответить Алисе",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ответить Алисе": {
+      "main": [
+        [
+          {
+            "node": "Есть список?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Есть список?": {
+      "main": [
+        [
+          {
+            "node": "Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ответить на нажатие": {
+      "main": [
+        [
+          {
+            "node": "Отметить пункт",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Отправить чек-лист": {
+      "main": [
+        [
+          {
+            "node": "Запомнить список",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Запомнить список": {
+      "main": [
+        [
+          {
+            "node": "Пометить старый",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}
