@@ -96,6 +96,28 @@ function ingest(app, params) {
   return { items: affected.map((r) => app.findRecordById("items", r.id)) }
 }
 
+/**
+ * Validates the `items` array of an ingest request body and normalizes it.
+ * Throws a 400 httpError on bad input.
+ */
+function parseIngestItems(rawItems) {
+  const { httpError } = require(`${__hooks}/lib/util.js`)
+  if (!Array.isArray(rawItems)) throw httpError(400, "bad_request", "items must be an array")
+  const items = []
+  for (const raw of rawItems) {
+    const text = raw && typeof raw.text === "string" ? raw.text.trim() : ""
+    if (!text) throw httpError(400, "bad_request", "Every item needs a non-empty text")
+    if (raw.list !== "shopping" && raw.list !== "todo") throw httpError(400, "bad_request", "list must be shopping or todo")
+    items.push({
+      text,
+      qty: typeof raw.qty === "string" ? raw.qty : raw.qty == null ? "" : String(raw.qty),
+      list: raw.list,
+      category: typeof raw.category === "string" ? raw.category : "",
+    })
+  }
+  return items
+}
+
 function findOp(app, opId) {
   const rows = app.findRecordsByFilter("ingest_ops", "op_id = {:o}", "", 1, 0, { o: opId })
   if (rows.length === 0) return null
@@ -114,4 +136,4 @@ function recordsByIds(app, ids) {
   return out
 }
 
-module.exports = { ingest }
+module.exports = { ingest, parseIngestItems }
