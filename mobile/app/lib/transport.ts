@@ -129,6 +129,8 @@ export interface SyncHooks {
   onError?: (e: unknown) => void
   /** Registers "something changed on the device" triggers (network back, app resumed); returns the cleanup. */
   deviceEvents?: (fire: () => void) => () => void
+  /** Fired on every trigger that means "try sending again" (start, timer, network back, app resumed); not awaited. */
+  onTrigger?: () => void
   /** false disables the PocketBase realtime subscriptions (tests). */
   realtime?: boolean
   debounceMs?: number
@@ -361,14 +363,17 @@ export function syncLoop(pb: PocketBase, db: BuylistDB, hooks: SyncHooks = {}): 
       ensureRealtime()
       void pullLight()
       void flushSoon()
+      hooks.onTrigger?.()
     }, intervalMs)
     cleanups.push(
       (hooks.deviceEvents ?? defaultDeviceEvents)(() => {
         ensureRealtime()
         void syncNow()
+        hooks.onTrigger?.()
       }),
     )
     if (hooks.realtime !== false) subscribeRealtime()
+    hooks.onTrigger?.()
     await syncNow()
   }
 

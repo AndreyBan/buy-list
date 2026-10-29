@@ -258,3 +258,19 @@ test('R10: offline with a token that is expired on the device clock does not sen
   await syncLoop(pb, db, { realtime: false, deviceEvents: () => () => {}, onAuth }).start()
   expect(onAuth).toHaveBeenCalled()
 })
+
+test('onTrigger fires at start, on device events and on the timer, so voice jobs are retried with the outbox', async () => {
+  const pb = new PocketBase('http://pb.test')
+  pb.autoCancellation(false)
+  pb.authStore.save('tok', { id: 'u1', collectionName: 'users' } as any)
+  let fire!: () => void
+  const onTrigger = vi.fn()
+  const db = openDb('t-' + crypto.randomUUID())
+  const loop = syncLoop(pb, db, { realtime: false, deviceEvents: (f) => ((fire = f), () => {}), debounceMs: 10_000, intervalMs: 40, onTrigger })
+  await loop.start()
+  expect(onTrigger).toHaveBeenCalledTimes(1)
+  fire()
+  expect(onTrigger).toHaveBeenCalledTimes(2)
+  await vi.waitFor(() => expect(onTrigger.mock.calls.length).toBeGreaterThanOrEqual(3))
+  loop.stop()
+})

@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { me, pb } from '../lib/api'
-import type { GroupRow, MemberRow } from '../lib/db'
+import type { GroupRow, MemberRow, VoiceJobRow } from '../lib/db'
 import { addItem, clearDone, editText, removeItem, restoreItem, restoreMany, setDone } from '../lib/ops'
 import { getHideDone, getLastSeen, setHideDone, setLastSeen } from '../lib/prefs'
 import { getDb, syncNow } from '../lib/session'
@@ -13,7 +13,9 @@ import BottomBar from '../components/BottomBar.vue'
 import ItemList, { type Author } from '../components/ItemList.vue'
 import ListChips, { type ChipGroup } from '../components/ListChips.vue'
 import MenuSheet from '../components/MenuSheet.vue'
+import MicButton from '../components/MicButton.vue'
 import Snackbar from '../components/Snackbar.vue'
+import VoicePending from '../components/VoicePending.vue'
 
 const ui = useUi()
 const router = useRouter()
@@ -22,6 +24,7 @@ const db = getDb()
 const groupRows = useLive<GroupRow[]>(() => db.groups.toArray(), [])
 const memberRows = useLive<MemberRow[]>(() => db.members.toArray(), [])
 const allItems = useLive<Item[]>(() => db.items.toArray(), [])
+const voiceJobs = useLive<VoiceJobRow[]>(() => db.voiceJobs.toArray(), [])
 
 const groups = computed<ChipGroup[]>(() =>
   groupRows.value.map((g) => ({ id: g.id, name: String(g.name ?? ''), is_personal: g.is_personal === true })),
@@ -52,6 +55,10 @@ const counts = computed(() => ({
   shopping: buildSections(groupItems.value, 'shopping', { hideDone: true }).undone,
 }))
 const hiddenCount = computed(() => buildSections(groupItems.value, list.value, { hideDone: hideDone.value }).hiddenDone)
+
+const groupVoiceJobs = computed(() =>
+  voiceJobs.value.filter((j) => j.group === groupId.value).sort((a, b) => a.createdAt - b.createdAt),
+)
 
 const groupMembers = computed(() => memberRows.value.filter((m) => m.group === groupId.value))
 const authors = computed<Record<string, Author>>(() => {
@@ -202,9 +209,10 @@ async function onNewGroup() {
         @edit="onEdit"
         @remove="onRemove"
       />
+      <VoicePending :jobs="groupVoiceJobs" />
     </div>
     <BottomBar :list="list" :counts="counts" @switch="(l) => (ui.currentList = l)">
-      <button type="button" class="mic" aria-label="Голос" disabled>🎙</button>
+      <MicButton :group="groupId" />
     </BottomBar>
     <MenuSheet
       v-if="menuOpen"
@@ -227,9 +235,4 @@ async function onNewGroup() {
 .ico { width: 34px; height: 34px; border: none; border-radius: 50%; background: none; font-size: 16px; color: #444; }
 .ico.on { background: #e3e8ff; color: #3651d4; }
 .body { flex: 1; overflow-y: auto; padding: 6px 14px; }
-/* Placeholder for the voice button (Task 11). */
-.mic {
-  width: 58px; height: 58px; margin-top: -26px; border-radius: 50%; border: 4px solid #f6f6f8; background: #3651d4; color: #fff;
-  font-size: 24px; box-shadow: 0 4px 12px rgba(54, 81, 212, 0.4);
-}
 </style>

@@ -1,5 +1,6 @@
 import Dexie, { type Table } from 'dexie'
 import type { Item } from './view'
+import type { VoiceJob } from './voiceQueue'
 
 export type Op =
   | { seq?: number; kind: 'create'; itemId: string; group: string; item: Item }
@@ -8,7 +9,7 @@ export type Op =
 
 export type GroupRow = { id: string; name?: string; [k: string]: unknown }
 export type MemberRow = { group: string; user: string; [k: string]: unknown }
-export type VoiceJobRow = { opId: string; group: string; [k: string]: unknown }
+export type VoiceJobRow = VoiceJob
 export type MetaRow = { key: string; value: unknown }
 
 export class BuylistDB extends Dexie {

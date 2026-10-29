@@ -14,7 +14,7 @@ const pbMock = vi.hoisted(() => ({
 }))
 
 vi.mock('../app/lib/api', () => ({ me: () => 'u1', pb: pbMock }))
-vi.mock('../app/lib/session', () => ({ getDb: () => db, syncNow }))
+vi.mock('../app/lib/session', () => ({ getDb: () => db, syncNow, flushVoiceJobs: vi.fn(async () => {}) }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push, replace: vi.fn() }) }))
 
 import Index from '../app/pages/index.vue'
@@ -74,6 +74,22 @@ describe('main screen', () => {
     await page.find('.snackbar .action').trigger('click')
     await vi.waitFor(() => expect(texts(page)).toEqual(['Молоко', 'Хлеб', 'Сыр']))
     expect(page.find('.snackbar').exists()).toBe(false)
+  })
+
+  test('voice jobs of the shown group appear as placeholders and vanish when n8n took them', async () => {
+    await db.voiceJobs.bulkPut([
+      { opId: 'v1', group: 'p', payload: { text: 'молоко' }, state: 'sending', createdAt: 1 },
+      { opId: 'v2', group: 'p', payload: { text: 'хлеб' }, state: 'waiting', createdAt: 2 },
+      { opId: 'v3', group: 'f', payload: { text: 'сыр' }, state: 'sending', createdAt: 3 },
+    ])
+    const page = await mountPage()
+    await vi.waitFor(() => expect(page.findAll('.pending .chip').map((c) => c.text())).toHaveLength(2))
+    expect(page.find('.pending').text()).toContain('Разбираю…')
+    expect(page.find('.pending').text()).toContain('Ждёт сети…')
+    await db.voiceJobs.delete('v1')
+    await vi.waitFor(() => expect(page.findAll('.pending .chip')).toHaveLength(1))
+    expect(page.find('.pending').text()).toContain('Ждёт сети…')
+    expect(page.find('[aria-label="Голос"]').exists()).toBe(true)
   })
 
   test('the personal group menu has only «Убрать отмеченные» and «Настройки»', async () => {
