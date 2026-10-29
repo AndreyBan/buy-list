@@ -1,6 +1,7 @@
 import PocketBase, { AsyncAuthStore, ClientResponseError } from 'pocketbase'
 import { Preferences } from '@capacitor/preferences'
 import { useRuntimeConfig } from '#imports'
+import { withRequestTimeout } from './transport'
 
 const AUTH_KEY = 'pb_auth'
 
@@ -17,7 +18,7 @@ let instance: PocketBase | undefined
 function create(): PocketBase {
   const client = new PocketBase(useRuntimeConfig().public.pbUrl, authStore)
   client.autoCancellation(false) // several sync jobs legitimately run the same request type
-  return client
+  return withRequestTimeout(client)
 }
 
 /** The client is created on first use, inside the Nuxt context (runtime config is not readable at import time). */

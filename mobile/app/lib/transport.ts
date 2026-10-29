@@ -106,6 +106,18 @@ export function pbTransport(pb: PocketBase, opts: PbTransportOptions = {}): Tran
   }
 }
 
+/**
+ * Gives every SDK request a deadline. Jobs run one after another, so a request that never answers (half-open
+ * mobile socket, captive portal) would block all later syncing; an aborted request maps to status 0 -> `network`.
+ */
+export function withRequestTimeout(pb: PocketBase, ms = 20_000): PocketBase {
+  pb.beforeSend = (url, options) => {
+    if (!options.signal) options.signal = AbortSignal.timeout(ms)
+    return { url, options }
+  }
+  return pb
+}
+
 // ---------------------------------------------------------------------------------------------------
 // Sync loop: pull + realtime + flush, all run one after another through a single job queue (R9).
 // ---------------------------------------------------------------------------------------------------
@@ -183,7 +195,9 @@ export function syncLoop(pb: PocketBase, db: BuylistDB, hooks: SyncHooks = {}): 
   const authFailed = () => hooks.onAuth?.()
 
   async function pull(withMembers: boolean, refreshToken: boolean): Promise<void> {
-    if (refreshToken) {
+    // A token that looks expired on this device's clock is only a reason to ask the server (authRefresh):
+    // offline we must stay silent, the login screen cannot be completed without a connection.
+    if (refreshToken || !pb.authStore.isValid) {
       try {
         await ensureSignedIn(pb)
       } catch (e) {
@@ -191,9 +205,6 @@ export function syncLoop(pb: PocketBase, db: BuylistDB, hooks: SyncHooks = {}): 
         else if (!(e instanceof TransportError)) throw e
         return
       }
-    } else if (!pb.authStore.isValid) {
-      authFailed()
-      return
     }
     try {
       await pullOnce(withMembers)
@@ -272,6 +283,7 @@ export function syncLoop(pb: PocketBase, db: BuylistDB, hooks: SyncHooks = {}): 
   let timer: ReturnType<typeof setInterval> | undefined
   let debounce: ReturnType<typeof setTimeout> | undefined
   let cleanups: Array<() => void> = []
+  let cleanupsRealtime: Array<() => void> = []
 
   const onQueueChange = () => {
     clearTimeout(debounce)
@@ -292,24 +304,42 @@ export function syncLoop(pb: PocketBase, db: BuylistDB, hooks: SyncHooks = {}): 
     })
   }
 
+  let pendingSubscribes = 0
+
   function subscribeRealtime() {
     const mine = generation
     const keep = (unsub: () => Promise<void>) => {
-      if (running && mine === generation) cleanups.push(() => void unsub())
+      if (running && mine === generation) cleanupsRealtime.push(() => void unsub())
       else void unsub()
     }
-    const watch = (name: string, cb: (e: RecordSubscription<RecordModel>) => void) => {
-      pb.collection(name)
-        .subscribe('*', cb)
-        .then(keep)
-        .catch(() => {}) // offline: the SDK keeps retrying; polling covers the gap
+    const track = (p: Promise<() => Promise<void>>) => {
+      pendingSubscribes++
+      p.then(keep)
+        .catch(() => {}) // offline at start: the SDK does not retry a first failed connect, ensureRealtime() does
+        .finally(() => pendingSubscribes--)
     }
+    const watch = (name: string, cb: (e: RecordSubscription<RecordModel>) => void) => track(pb.collection(name).subscribe('*', cb))
     watch('items', onItemEvent)
     watch('groups', onGroupEvent)
     // Joining, leaving or being removed changes which groups and items we may see: pull everything.
     watch('memberships', () => void pullFull().then(flushSoon))
     // Events are not replayed after a reconnect, so catch up with a pull.
-    void pb.realtime.subscribe('PB_CONNECT', () => void pullFull()).then(keep)
+    track(pb.realtime.subscribe('PB_CONNECT', () => void pullFull()))
+  }
+
+  function dropRealtime() {
+    for (const c of cleanupsRealtime) c()
+    cleanupsRealtime = []
+    // Subscriptions whose connect failed have no unsubscribe handle but still hold their listeners.
+    for (const name of ['items', 'groups', 'memberships']) pb.collection(name).unsubscribe('*').catch(() => {})
+    pb.realtime.unsubscribe('PB_CONNECT').catch(() => {})
+  }
+
+  /** Called on every trigger: reconnects realtime when it is not up (e.g. the app was started without signal). */
+  function ensureRealtime() {
+    if (!running || hooks.realtime === false || pendingSubscribes > 0 || pb.realtime.isConnected) return
+    dropRealtime()
+    subscribeRealtime()
   }
 
   function stop() {
@@ -320,6 +350,7 @@ export function syncLoop(pb: PocketBase, db: BuylistDB, hooks: SyncHooks = {}): 
     db.outbox.hook('creating').unsubscribe(onQueueChange)
     for (const c of cleanups) c()
     cleanups = []
+    if (hooks.realtime !== false) dropRealtime()
   }
 
   async function start(): Promise<void> {
@@ -327,10 +358,16 @@ export function syncLoop(pb: PocketBase, db: BuylistDB, hooks: SyncHooks = {}): 
     running = true
     db.outbox.hook('creating', onQueueChange)
     timer = setInterval(() => {
+      ensureRealtime()
       void pullLight()
       void flushSoon()
     }, intervalMs)
-    cleanups.push((hooks.deviceEvents ?? defaultDeviceEvents)(() => void syncNow()))
+    cleanups.push(
+      (hooks.deviceEvents ?? defaultDeviceEvents)(() => {
+        ensureRealtime()
+        void syncNow()
+      }),
+    )
     if (hooks.realtime !== false) subscribeRealtime()
     await syncNow()
   }

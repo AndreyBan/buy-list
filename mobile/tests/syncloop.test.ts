@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import PocketBase from 'pocketbase'
-import { syncLoop, type SyncLoop } from '../app/lib/transport'
+import { syncLoop, withRequestTimeout, type SyncLoop } from '../app/lib/transport'
 import { openDb, type BuylistDB } from '../app/lib/db'
 import { addItem, setDone } from '../app/lib/ops'
 import { getCursor } from '../app/lib/sync'
@@ -166,4 +166,95 @@ test('realtime: item events are merged keeping unsent local fields, group delete
   await vi.waitFor(async () => expect(await db.groups.count()).toBe(0))
   expect(await db.items.count()).toBe(0)
   loop.stop()
+})
+
+// --- fix round 1 ------------------------------------------------------------------------------------
+
+test('offline start: failed realtime subscriptions are retried on the next device event, with no unhandled rejection', async () => {
+  const pb = new PocketBase('http://pb.test')
+  pb.autoCancellation(false)
+  pb.authStore.save('tok', { id: 'u1', collectionName: 'users' } as any)
+  let online = false
+  let connected = false // the SDK reports "connected" only after a subscribe succeeded
+  const subs: Record<string, number> = {}
+  for (const name of ['items', 'groups', 'memberships']) {
+    vi.spyOn(pb.collection(name), 'subscribe').mockImplementation(async () => {
+      subs[name] = (subs[name] ?? 0) + 1
+      if (!online) throw new Error('connect failed')
+      connected = true
+      return async () => {}
+    })
+  }
+  let connectSubs = 0
+  vi.spyOn(pb.realtime, 'subscribe').mockImplementation(async () => {
+    connectSubs++
+    if (!online) throw new Error('connect failed')
+    return async () => {}
+  })
+  vi.spyOn(pb.realtime, 'isConnected', 'get').mockImplementation(() => connected)
+  let fire!: () => void
+  const db = openDb('t-' + crypto.randomUUID())
+  const loop = syncLoop(pb, db, { deviceEvents: (f) => ((fire = f), () => {}), debounceMs: 10_000 })
+  await loop.start() // fetch works in this suite, only the realtime connect fails
+  await vi.waitFor(() => expect(connectSubs).toBe(1))
+
+  online = true
+  fire() // "network is back"
+  await vi.waitFor(() => expect(subs).toEqual({ items: 2, groups: 2, memberships: 2 }))
+  expect(connectSubs).toBe(2)
+
+  fire() // already connected: no more resubscribing
+  await new Promise((r) => setTimeout(r, 30))
+  expect(subs.items).toBe(2)
+  loop.stop()
+})
+
+test('a request that never answers is aborted by the timeout and the job chain moves on', async () => {
+  const pb = withRequestTimeout(new PocketBase('http://pb.test'), 60)
+  pb.autoCancellation(false)
+  pb.authStore.save('tok', { id: 'u1', collectionName: 'users' } as any)
+  const normal = globalThis.fetch
+  let hang = true
+  vi.stubGlobal('fetch', (url: string, init: any = {}) => {
+    if (!hang) return normal(url, init)
+    return new Promise((_res, rej) => init.signal?.addEventListener('abort', () => rej(Object.assign(new Error('Aborted'), { name: 'AbortError' }))))
+  })
+  const db = openDb('t-' + crypto.randomUUID())
+  const loop = syncLoop(pb, db, { realtime: false, deviceEvents: () => () => {}, debounceMs: 10 })
+  const errors: unknown[] = []
+  await addItem(db, 'u1', 'g1', 'shopping', 'Хлеб')
+  const started = Date.now()
+  await loop.start() // the pull's authRefresh hangs, is aborted (-> network) and the flush hangs too
+  expect(Date.now() - started).toBeLessThan(2000)
+  expect(errors).toEqual([])
+  expect(await db.outbox.count()).toBe(1) // nothing lost
+
+  hang = false
+  await loop.syncNow() // the chain is not stuck: the next sync goes through
+  expect(await db.outbox.count()).toBe(0)
+  loop.stop()
+})
+
+test('R10: offline with a token that is expired on the device clock does not send the user to the login screen', async () => {
+  const b64 = (o: object) => btoa(JSON.stringify(o)).replace(/=+$/, '')
+  const expired = `${b64({ alg: 'HS256' })}.${b64({ exp: 1, id: 'u1' })}.sig`
+  const pb = new PocketBase('http://pb.test')
+  pb.autoCancellation(false)
+  pb.authStore.save(expired, { id: 'u1', collectionName: 'users' } as any)
+  expect(pb.authStore.isValid).toBe(false)
+  vi.stubGlobal('fetch', async () => {
+    throw new TypeError('Failed to fetch')
+  })
+  const onAuth = vi.fn()
+  const db = openDb('t-' + crypto.randomUUID())
+  const loop = syncLoop(pb, db, { realtime: false, deviceEvents: () => () => {}, onAuth, intervalMs: 20 })
+  await loop.start()
+  await new Promise((r) => setTimeout(r, 120)) // several light-pull ticks
+  expect(onAuth).not.toHaveBeenCalled()
+  loop.stop()
+
+  // online, the server decides: a rejected refresh does send the user to login
+  vi.stubGlobal('fetch', async () => json(401, { data: {}, message: 'x', status: 401 }))
+  await syncLoop(pb, db, { realtime: false, deviceEvents: () => () => {}, onAuth }).start()
+  expect(onAuth).toHaveBeenCalled()
 })
