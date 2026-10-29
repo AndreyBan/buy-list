@@ -27,4 +27,13 @@ function isMember(app, groupId, userId) {
   return rows.length > 0
 }
 
-module.exports = { CATEGORIES, normalizeKey, httpError, requireSecret, isMember }
+/** PUBLIC_BASE_URL without trailing slashes. Every link we hand out is built from it (the server may live under a path prefix). */
+function publicBaseUrl() {
+  return ($os.getenv("PUBLIC_BASE_URL") || "").replace(/\/+$/, "")
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;")
+}
+
+module.exports = { CATEGORIES, normalizeKey, httpError, requireSecret, isMember, publicBaseUrl, escapeHtml }
