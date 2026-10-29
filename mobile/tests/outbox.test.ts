@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto'
 import { expect, test } from 'vitest'
 import { openDb } from '../app/lib/db'
 import { flush, TransportError, type Transport } from '../app/lib/outbox'
-import { addItem, setDone } from '../app/lib/ops'
+import { addItem, editText, setDone } from '../app/lib/ops'
 
 const dbName = () => 't-' + crypto.randomUUID()
 
@@ -136,4 +136,68 @@ test('an unexpected (non-TransportError) failure is rethrown and the op is kept'
   }
   await expect(flush(db, t)).rejects.toThrow('bug')
   expect(await db.outbox.count()).toBe(1)
+})
+
+test('overlapping flush calls send each op exactly once, in seq order', async () => {
+  const db = openDb(dbName())
+  const a = await addItem(db, 'u1', 'g1', 'shopping', 'Молоко')
+  await setDone(db, 'u1', a.id, true)
+  await setDone(db, 'u1', a.id, false)
+  const started: string[] = []
+  let inFlight = 0
+  let maxInFlight = 0
+  const slow = async (label: string) => {
+    started.push(label)
+    inFlight++
+    maxInFlight = Math.max(maxInFlight, inFlight)
+    await new Promise((r) => setTimeout(r, 10))
+    inFlight--
+  }
+  const t: Transport = {
+    create: (item) => slow(`create:${item.id}`),
+    update: (id, fields) => slow(`update:${id}:${JSON.stringify(fields.done)}`),
+  }
+  const results = await Promise.all([flush(db, t), flush(db, t), flush(db, t)])
+  expect(results).toEqual(['done', 'done', 'done'])
+  expect(started).toEqual([`create:${a.id}`, `update:${a.id}:true`, `update:${a.id}:false`])
+  expect(maxInFlight).toBe(1)
+  expect(await db.outbox.count()).toBe(0)
+})
+
+test('a flush started during a running one also sends ops added meanwhile', async () => {
+  const db = openDb(dbName())
+  const a = await addItem(db, 'u1', 'g1', 'shopping', 'Молоко')
+  const seen: string[] = []
+  let first = true
+  const t: Transport = {
+    create: async (item) => {
+      seen.push(item.id)
+      if (first) {
+        first = false
+        await new Promise((r) => setTimeout(r, 10))
+      }
+    },
+    update: async (id) => { seen.push(`u:${id}`) },
+  }
+  const p1 = flush(db, t)
+  await new Promise((r) => setTimeout(r, 2))
+  await setDone(db, 'u1', a.id, true)
+  const p2 = flush(db, t)
+  expect(await Promise.all([p1, p2])).toEqual(['done', 'done'])
+  expect(seen).toEqual([a.id, `u:${a.id}`])
+  expect(await db.outbox.count()).toBe(0)
+})
+
+test('fatal on a create drops its follow-up ops and the local item; other items are still sent', async () => {
+  const db = openDb(dbName())
+  const a = await addItem(db, 'u1', 'g1', 'shopping', 'Молоко')
+  await setDone(db, 'u1', a.id, true)
+  await editText(db, a.id, 'Молоко 3л')
+  const b = await addItem(db, 'u1', 'g1', 'shopping', 'Хлеб')
+  const { t, calls } = recorder({ 1: new TransportError('fatal') })
+  expect(await flush(db, t)).toBe('done')
+  expect(calls.map((c) => `${c.type}:${c.id}`)).toEqual([`create:${a.id}`, `create:${b.id}`])
+  expect(await db.items.get(a.id)).toBeUndefined()
+  expect(await db.items.get(b.id)).toBeDefined()
+  expect(await db.outbox.count()).toBe(0)
 })
