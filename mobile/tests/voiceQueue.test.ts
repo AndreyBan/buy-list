@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { openDb, type BuylistDB } from '../app/lib/db'
-import { enqueueVoice, flushVoice, n8nSend, type VoiceJob } from '../app/lib/voiceQueue'
+import { enqueueVoice, flushVoice, n8nSend, stopVoice, type VoiceJob } from '../app/lib/voiceQueue'
 import { useUi } from '../app/stores/ui'
 
 let db: BuylistDB
@@ -170,5 +170,25 @@ describe('n8nSend', () => {
     await enqueueVoice(db, 'g1', { text: 'молоко' })
     await flushVoice(db, n8nSend('https://n8n.test/x', () => 'tok'))
     expect(await jobs()).toMatchObject([{ state: 'waiting' }])
+  })
+
+  test('stopVoice waits for the send in flight, then later flushes send nothing', async () => {
+    await enqueueVoice(db, 'g1', { text: 'молоко' })
+    await enqueueVoice(db, 'g1', { text: 'хлеб' })
+    let answer!: (r: { status: number }) => void
+    const send = vi.fn(() => new Promise<{ status: number }>((r) => (answer = r)))
+    const running = flushVoice(db, send)
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+
+    let stopped = false
+    const stop = stopVoice(db).then(() => (stopped = true))
+    await new Promise((r) => setTimeout(r, 20))
+    expect(stopped).toBe(false)
+    answer({ status: 200 })
+    await running
+    await stop
+
+    await flushVoice(db, send)
+    expect(send).toHaveBeenCalledTimes(1) // the second job was never sent
   })
 })

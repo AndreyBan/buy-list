@@ -26,11 +26,13 @@ export async function enqueueVoice(db: BuylistDB, group: string, payload: VoiceR
 }
 
 const running = new WeakMap<BuylistDB, Promise<void>>()
+const stopped = new WeakSet<BuylistDB>()
 
 async function run(db: BuylistDB, send: VoiceSend): Promise<void> {
   const ui = useUi()
   const jobs = (await db.voiceJobs.toArray()).sort((a, b) => a.createdAt - b.createdAt)
   for (const [i, job] of jobs.entries()) {
+    if (stopped.has(db)) return
     await db.voiceJobs.update(job.opId, { state: 'sending' })
     let status = 0
     try {
@@ -38,6 +40,7 @@ async function run(db: BuylistDB, send: VoiceSend): Promise<void> {
     } catch {
       status = 0 // network error, request timeout
     }
+    if (stopped.has(db)) return // signed out meanwhile: the answer belongs to the old session
     if (status >= 200 && status < 300) {
       await db.voiceJobs.delete(job.opId) // the items arrive through realtime / the next pull
       continue
@@ -61,6 +64,7 @@ async function run(db: BuylistDB, send: VoiceSend): Promise<void> {
  * any other 4xx drops it with a snackbar. Single-flight per db: a call made during a run waits for it and then runs again.
  */
 export async function flushVoice(db: BuylistDB, send: VoiceSend): Promise<void> {
+  if (stopped.has(db)) return
   for (let active = running.get(db); active; active = running.get(db)) {
     await active.catch(() => {})
   }
@@ -70,6 +74,17 @@ export async function flushVoice(db: BuylistDB, send: VoiceSend): Promise<void> 
     await p
   } finally {
     if (running.get(db) === p) running.delete(db)
+  }
+}
+
+/**
+ * Permanently stops sending for this database (sign-out) and waits for a send that is in flight. Later flushVoice
+ * calls do nothing, so a queued job can never go out with the next user's token.
+ */
+export async function stopVoice(db: BuylistDB): Promise<void> {
+  stopped.add(db)
+  for (let active = running.get(db); active; active = running.get(db)) {
+    await active.catch(() => {})
   }
 }
 

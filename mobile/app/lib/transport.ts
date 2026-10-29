@@ -141,6 +141,11 @@ export interface SyncLoop {
   /** (Re)starts the loop and resolves when the first pull + flush finished. Never rejects. */
   start(): Promise<void>
   stop(): void
+  /**
+   * Stops the loop for good and resolves once the job that is running has settled. Jobs that were queued but have
+   * not started are dropped, so nothing touches the database or the token after this resolves (sign-out).
+   */
+  shutdown(): Promise<void>
   /** Queues a pull of groups, members and items and then a flush; resolves when both are done. */
   syncNow(): Promise<void>
   /** Queues a flush (coalesced with an already queued one). */
@@ -175,14 +180,17 @@ export function syncLoop(pb: PocketBase, db: BuylistDB, hooks: SyncHooks = {}): 
   // One chain of jobs; each job starts only after the previous one settled.
   let chain: Promise<unknown> = Promise.resolve()
   const queued = new Map<string, Promise<void>>() // coalescing of jobs that did not start yet
+  let closed = false // set by shutdown(): queued jobs are skipped
 
   function enqueue(job: () => Promise<void>, key?: string): Promise<void> {
+    if (closed) return Promise.resolve()
     if (key) {
       const waiting = queued.get(key)
       if (waiting) return waiting
     }
     const p = chain.then(async () => {
       if (key) queued.delete(key)
+      if (closed) return
       try {
         await job()
       } catch (e) {
@@ -355,8 +363,15 @@ export function syncLoop(pb: PocketBase, db: BuylistDB, hooks: SyncHooks = {}): 
     if (hooks.realtime !== false) dropRealtime()
   }
 
+  async function shutdown(): Promise<void> {
+    closed = true
+    stop()
+    await chain // never rejects: every job's error goes to hooks.onError
+  }
+
   async function start(): Promise<void> {
     stop()
+    closed = false
     running = true
     db.outbox.hook('creating', onQueueChange)
     timer = setInterval(() => {
@@ -377,5 +392,5 @@ export function syncLoop(pb: PocketBase, db: BuylistDB, hooks: SyncHooks = {}): 
     await syncNow()
   }
 
-  return { start, stop, syncNow, flushSoon }
+  return { start, stop, shutdown, syncNow, flushSoon }
 }

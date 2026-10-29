@@ -2,7 +2,8 @@ import { useRuntimeConfig } from '#imports'
 import { pb } from './api'
 import { openDb, type BuylistDB } from './db'
 import { syncLoop, type SyncLoop } from './transport'
-import { flushVoice, n8nSend } from './voiceQueue'
+import { clearUserPrefs } from './prefs'
+import { flushVoice, n8nSend, stopVoice } from './voiceQueue'
 import { useUi } from '../stores/ui'
 
 let db: BuylistDB | undefined
@@ -44,4 +45,24 @@ export async function flushVoiceJobs(): Promise<void> {
     return res
   }).catch((e) => console.error('voice flush failed', e))
   if (accepted) await syncNow()
+}
+
+/**
+ * Signs out for good: the next sign-in (maybe another person) starts from nothing. Order matters. First everything
+ * that can still send is stopped and awaited, so no queued job can run later with another user's token; only then
+ * is the token dropped and the database deleted. Never resolves early: the caller shows the login screen after it.
+ */
+export async function endSession(): Promise<void> {
+  const old = getDb()
+  try {
+    await loop?.shutdown()
+    await stopVoice(old)
+    pb.authStore.clear()
+    await old.delete()
+  } finally {
+    db = undefined
+    loop = undefined
+    clearUserPrefs()
+    useUi().reset()
+  }
 }

@@ -10,5 +10,12 @@ export const useUi = defineStore('ui', () => {
   /** Set when the server rejected our token; the app shows the login screen. The local queue is kept. */
   const needLogin = ref(false)
   const snackbar = ref<SnackbarState>(null)
-  return { currentGroup, currentList, needLogin, snackbar }
+  /** Back to the state of a fresh start, for signing out. Signed out means "show the login", so needLogin stays set. */
+  function reset() {
+    currentGroup.value = null
+    currentList.value = 'shopping'
+    needLogin.value = true
+    snackbar.value = null
+  }
+  return { currentGroup, currentList, needLogin, snackbar, reset }
 })

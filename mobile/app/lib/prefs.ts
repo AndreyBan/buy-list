@@ -44,3 +44,14 @@ export function getPendingInvite(): string | null {
 export function setPendingInvite(token: string | null): void {
   write('pendingInvite', token)
 }
+
+/** Forgets everything stored per user on this device (hide-done flags, last visits, a waiting invite): used on sign-out. */
+export function clearUserPrefs(): void {
+  try {
+    const keys: string[] = []
+    for (let i = 0; i < localStorage.length; i++) keys.push(localStorage.key(i)!)
+    for (const k of keys) if (k.startsWith('hideDone:') || k.startsWith('lastSeen:') || k === 'pendingInvite') localStorage.removeItem(k)
+  } catch {
+    /* storage blocked: nothing was stored either */
+  }
+}
