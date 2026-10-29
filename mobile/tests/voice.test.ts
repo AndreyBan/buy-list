@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import { audioFormat, createHoldSession, type Recognizer, type Recorder } from '../app/lib/voice'
 
 function fakeRecognizer(opts: { available?: boolean; failStart?: boolean } = {}) {
@@ -183,6 +183,65 @@ describe('hold session', () => {
     await pressed
     expect(await released).toBeNull()
     expect(r.state.stops).toBe(1)
+  })
+
+  test('online() false at press: recorder mode straight away, the recognizer is neither asked nor started', async () => {
+    const r = fakeRecognizer()
+    const available = vi.spyOn(r.rec, 'available')
+    const c = fakeRecorder()
+    const s = createHoldSession(r.rec, c.recorder, async () => false)
+    await s.press()
+    expect(s.mode.value).toBe('recorder')
+    expect(r.state.starts).toBe(0)
+    expect(available).not.toHaveBeenCalled()
+    expect(c.state.starts).toBe(1)
+    expect(await s.release()).toEqual({ audio: 'QVVESU8=', format: 'aac' })
+  })
+
+  test('online() true at press: the recognizer is used', async () => {
+    const r = fakeRecognizer()
+    const c = fakeRecorder()
+    const s = createHoldSession(r.rec, c.recorder, async () => true)
+    await s.press()
+    expect(s.mode.value).toBe('recognizer')
+    expect(r.state.starts).toBe(1)
+    expect(c.state.starts).toBe(0)
+  })
+
+  test('online() that rejects is treated as online', async () => {
+    const r = fakeRecognizer()
+    const c = fakeRecorder()
+    const s = createHoldSession(r.rec, c.recorder, async () => {
+      throw new Error('network plugin failed')
+    })
+    await s.press()
+    expect(s.mode.value).toBe('recognizer')
+    expect(r.state.starts).toBe(1)
+    expect(c.state.starts).toBe(0)
+  })
+
+  test('error before text: the recognizer is aborted (not stopped, so no final-text wait) before the recorder starts', async () => {
+    const r = fakeRecognizer()
+    const order: string[] = []
+    const c = fakeRecorder()
+    const abort = r.rec.abort.bind(r.rec)
+    r.rec.abort = async () => {
+      order.push('abort')
+      await abort()
+    }
+    const recStart = c.recorder.start.bind(c.recorder)
+    c.recorder.start = async () => {
+      order.push('recorder.start')
+      await recStart()
+    }
+    const s = createHoldSession(r.rec, c.recorder)
+    await s.press()
+    r.error()
+    await tick()
+    expect(r.state.aborts).toBe(1)
+    expect(r.state.stops).toBe(0)
+    expect(order).toEqual(['abort', 'recorder.start'])
+    expect(s.mode.value).toBe('recorder')
   })
 
   test('a second press after release starts a fresh session', async () => {
