@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { me, pb } from '../lib/api'
+import { me } from '../lib/api'
 import type { GroupRow, MemberRow, VoiceJobRow } from '../lib/db'
 import { addItem, clearDone, editText, removeItem, restoreItem, restoreMany, setDone } from '../lib/ops'
 import { getHideDone, getLastSeen, setHideDone, setLastSeen } from '../lib/prefs'
-import { getDb, syncNow } from '../lib/session'
+import { createGroup, leaveGroup, renameGroup } from '../lib/groupActions'
+import { getDb } from '../lib/session'
 import { buildSections, type Item } from '../lib/view'
 import { useLive } from '../composables/useLive'
 import { useUi } from '../stores/ui'
@@ -150,42 +151,14 @@ function onMembers() {
   void router.push(`/groups/${groupId.value}`)
 }
 
-async function onRename() {
-  const g = group.value
-  if (!g) return
-  const name = window.prompt('Название группы', g.name)?.trim()
-  if (!name || name === g.name) return
-  try {
-    await pb.collection('groups').update(g.id, { name })
-    await syncNow()
-  } catch {
-    ui.snackbar = { text: 'Не удалось переименовать. Нужна связь.' }
-  }
+const personalId = computed(() => groups.value.find((x) => x.is_personal)?.id ?? null)
+
+function onRename() {
+  if (group.value) void renameGroup(group.value)
 }
 
-async function onLeave() {
-  const g = group.value
-  if (!g || !window.confirm(`Выйти из группы «${g.name}»?`)) return
-  try {
-    await pb.send(`/api/buylist/groups/${g.id}/leave`, { method: 'POST' })
-  } catch {
-    ui.snackbar = { text: 'Не удалось выйти из группы. Нужна связь.' }
-    return
-  }
-  ui.currentGroup = groups.value.find((x) => x.is_personal)?.id ?? null
-  await syncNow()
-}
-
-async function onNewGroup() {
-  const name = window.prompt('Название новой группы')?.trim()
-  if (!name) return
-  try {
-    const rec = await pb.collection('groups').create({ name })
-    await syncNow()
-    ui.currentGroup = rec.id
-  } catch {
-    ui.snackbar = { text: 'Не удалось создать группу. Нужна связь.' }
-  }
+function onLeave() {
+  if (group.value) void leaveGroup(group.value, personalId.value)
 }
 </script>
 
@@ -196,7 +169,7 @@ async function onNewGroup() {
       <button type="button" class="ico" :class="{ on: hideDone }" :aria-pressed="hideDone" aria-label="Скрыть отмеченные" @click="toggleHide">👁</button>
       <button type="button" class="ico" aria-label="Меню" @click="menuOpen = true">⋮</button>
     </header>
-    <ListChips :groups="groups" :current="groupId" :badges="badges" @select="selectGroup" @add="onNewGroup" />
+    <ListChips :groups="groups" :current="groupId" :badges="badges" @select="selectGroup" @new-group="createGroup" @join="router.push('/join')" />
     <div class="body">
       <ItemList
         :items="groupItems"

@@ -157,4 +157,24 @@ describe('main screen', () => {
     expect(syncNow).toHaveBeenCalled()
     expect((await db.groups.get('f'))!.name).toBe('Семья')
   })
+
+  test('«＋» offers a new group (created on the server, selected after the sync) and joining by QR', async () => {
+    const create = vi.fn(async () => ({ id: 'newg' }))
+    pbMock.collection.mockReturnValueOnce({ update: vi.fn(), create })
+    window.prompt = vi.fn(() => 'Дача')
+    const page = await mountPage()
+
+    await page.find('.chip.plus').trigger('click')
+    expect(page.findAll('.scrim [role=menuitem]').map((b) => b.text())).toEqual(['Новая группа', 'Вступить по QR'])
+    await page.findAll('.scrim [role=menuitem]')[0]!.trigger('click')
+    await flushPromises()
+    expect(create).toHaveBeenCalledWith({ name: 'Дача' })
+    expect(syncNow).toHaveBeenCalled()
+    expect(useUi().currentGroup).toBe('newg')
+    expect(await db.groups.get('newg')).toBeUndefined()
+
+    await page.find('.chip.plus').trigger('click')
+    await page.findAll('.scrim [role=menuitem]')[1]!.trigger('click')
+    expect(push).toHaveBeenCalledWith('/join')
+  })
 })

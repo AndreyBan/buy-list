@@ -49,8 +49,9 @@ async function signIn() {
     const invite = getPendingInvite()
     if (invite) {
       try {
-        await acceptInvite(invite)
+        const groupId = await acceptInvite(invite)
         setPendingInvite(null)
+        if (groupId) ui.currentGroup = groupId // the group itself arrives with the first sync
       } catch (e) {
         // An expired or revoked link cannot be retried; any other failure keeps it for the next sign-in.
         if ((e as { status?: number }).status === 410) setPendingInvite(null)
@@ -81,6 +82,8 @@ async function signIn() {
       <button type="submit" :disabled="busy">Войти</button>
     </form>
 
+    <button type="button" class="alt" @click="router.push('/join')">Есть приглашение?</button>
+
     <p v-if="inviteRequired" class="note">Вход только по приглашению. Попроси ссылку у того, кто уже пользуется приложением.</p>
     <p v-if="error" class="note error">{{ error }}</p>
   </main>
@@ -91,5 +94,6 @@ async function signIn() {
 form { display: grid; gap: 0.75rem; }
 input, button { font: inherit; padding: 0.7rem; }
 .note { color: #555; }
+.alt { border: none; background: none; color: #3651d4; }
 .error { color: #b00020; }
 </style>
