@@ -1,0 +1,28 @@
+[Unit]
+Description=Buy list PocketBase
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=pocketbase
+Group=pocketbase
+WorkingDirectory=/opt/pocketbase
+EnvironmentFile=/opt/pocketbase/.env
+ExecStart=/opt/pocketbase/pocketbase serve \
+  --http 127.0.0.1:8090 \
+  --dir /opt/pocketbase/pb_data \
+  --migrationsDir /opt/pocketbase/pb_migrations \
+  --hooksDir /opt/pocketbase/pb_hooks \
+  --publicDir /opt/pocketbase/pb_public \
+  --hooksWatch=false
+Restart=on-failure
+RestartSec=5
+LimitNOFILE=4096
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/pocketbase/pb_data
+
+[Install]
+WantedBy=multi-user.target

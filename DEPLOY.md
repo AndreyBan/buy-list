@@ -41,3 +41,48 @@ ssh root@45.91.236.212 'cd /opt/n8n && docker compose pull && docker compose up 
 ```bash
 ssh root@45.91.236.212 'docker run --rm -v n8n_n8n_data:/data -v /root:/backup alpine tar czf /backup/n8n-data-$(date +%F).tgz -C /data . && cp /opt/n8n/.env /root/n8n-env-$(date +%F).bak'
 ```
+
+## PocketBase
+
+| Что | Где |
+|-----|-----|
+| Бинарник, миграции, хуки | `/opt/pocketbase/` (пользователь `pocketbase`) |
+| Данные | `/opt/pocketbase/pb_data` |
+| Env (600) | `/opt/pocketbase/.env`: `PUBLIC_BASE_URL`, `BUYLIST_N8N_URL`, `BUYLIST_SECRET` |
+| Сервис | `systemd pocketbase.service`, слушает `127.0.0.1:8090` |
+| Снаружи | `https://3552083-hi85986.twc1.net/pb/` (location в `/etc/nginx/sites-available/n8n`) |
+| Бэкапы | `/var/backups/pocketbase`, cron 03:17, 14 дней |
+| APK | `/opt/pocketbase/pb_public/apk/buylist.apk` → `/pb/apk/buylist.apk` |
+
+Первая установка — с машины разработчика, из корня репозитория:
+
+```bash
+bash server/scripts/fetch-pocketbase.sh
+ssh root@45.91.236.212 'useradd --system --home /opt/pocketbase --shell /usr/sbin/nologin pocketbase; mkdir -p /opt/pocketbase/pb_data /opt/pocketbase/pb_public/apk; apt-get install -y sqlite3'
+scp server/bin/pocketbase server/deploy/backup.sh root@45.91.236.212:/opt/pocketbase/
+scp -r server/pb_migrations server/pb_hooks root@45.91.236.212:/opt/pocketbase/
+scp server/deploy/pocketbase.service root@45.91.236.212:/etc/systemd/system/
+ssh root@45.91.236.212 'umask 077; printf "PUBLIC_BASE_URL=https://3552083-hi85986.twc1.net/pb\nBUYLIST_N8N_URL=https://3552083-hi85986.twc1.net\nBUYLIST_SECRET=%s\n" "$(openssl rand -hex 32)" > /opt/pocketbase/.env; chown -R pocketbase:pocketbase /opt/pocketbase; chmod 600 /opt/pocketbase/.env; systemctl daemon-reload; systemctl enable --now pocketbase'
+```
+
+nginx: вставить `server/deploy/nginx-pb.conf` в server-блок 443 файла `/etc/nginx/sites-available/n8n`, затем:
+
+```bash
+ssh root@45.91.236.212 'cp /etc/nginx/sites-available/n8n /root/nginx-n8n-$(date +%F).bak && nginx -t && systemctl reload nginx'
+curl -s https://3552083-hi85986.twc1.net/pb/api/health
+```
+
+Бэкап в cron:
+
+```bash
+ssh root@45.91.236.212 '(crontab -l 2>/dev/null; echo "17 3 * * * /opt/pocketbase/backup.sh") | crontab -'
+```
+
+Обновление хуков и миграций:
+
+```bash
+scp -r server/pb_migrations server/pb_hooks root@45.91.236.212:/opt/pocketbase/
+ssh root@45.91.236.212 'chown -R pocketbase:pocketbase /opt/pocketbase && systemctl restart pocketbase'
+```
+
+Секрет `BUYLIST_SECRET` посмотреть на сервере (`cat /opt/pocketbase/.env`); он же — значение credential «PocketBase secret» (`X-Buylist-Secret`) в n8n.
