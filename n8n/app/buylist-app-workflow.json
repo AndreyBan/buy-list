@@ -227,7 +227,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "http://host.docker.internal:8090/api/buylist/ingest",
+        "url": "https://pocketbase.ab-dev.ru/api/buylist/ingest",
         "sendHeaders": true,
         "specifyHeaders": "keypair",
         "headerParameters": {
@@ -348,7 +348,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// Навык Алисы: решаем, что это — код привязки, проверка связи, пункты или чужой запрос.\n// Необязательно: id навыка из консоли Яндекс Диалогов, чтобы чужие запросы отбрасывались.\nconst SKILL_ID = '';\n\nconst req = $input.first().json.body ?? {};\nconst version = req.version ?? '1.0';\nconst session = req.session ?? {};\nconst utterance = (req.request?.original_utterance ?? '').trim();\nconst base = {\n  yandexUserId: session.user?.user_id ?? session.user_id ?? '',\n  applicationId: session.application?.application_id ?? '',\n  opId: session.session_id ? `${session.session_id}:${session.message_id}` : '',\n  version,\n};\n\nif (SKILL_ID && session.skill_id !== SKILL_ID) {\n  return [{ json: { kind: 'deny', ...base } }];\n}\nconst code = /код\\s*(\\d{4})/i.exec(utterance);\nif (code) return [{ json: { kind: 'pair', code: code[1], ...base } }];\nif (!utterance || utterance.toLowerCase() === 'ping') {\n  return [{ json: { kind: 'ping', ...base } }];\n}\nreturn [{ json: { kind: 'items', utterance, ...base } }];"
+        "jsCode": "// Навык Алисы: решаем, что это — код привязки, проверка связи, пункты или чужой запрос.\n// Необязательно: id навыка из консоли Яндекс Диалогов, чтобы чужие запросы отбрасывались.\nconst SKILL_ID = '01323302-c76b-4e82-acc2-613512670db4';\n\nconst NUMBER_WORDS = {\n  ноль: 0, один: 1, одна: 1, два: 2, две: 2, три: 3, четыре: 4,\n  пять: 5, шесть: 6, семь: 7, восемь: 8, девять: 9, десять: 10,\n  одиннадцать: 11, двенадцать: 12, тринадцать: 13, четырнадцать: 14,\n  пятнадцать: 15, шестнадцать: 16, семнадцать: 17, восемнадцать: 18, девятнадцать: 19,\n  двадцать: 20, тридцать: 30, сорок: 40, пятьдесят: 50, шестьдесят: 60,\n  семьдесят: 70, восемьдесят: 80, девяносто: 90,\n  сто: 100, двести: 200, триста: 300, четыреста: 400, пятьсот: 500,\n  шестьсот: 600, семьсот: 700, восемьсот: 800, девятьсот: 900,\n  тысяча: 1000, тысячи: 1000,\n};\n\nfunction spokenNumber(tokens) {\n  let total = 0;\n  let part = 0;\n  for (const token of tokens) {\n    const value = NUMBER_WORDS[token];\n    if (value === 1000) {\n      total += (part || 1) * 1000;\n      part = 0;\n    } else {\n      part += value;\n    }\n  }\n  return total + part;\n}\n\nfunction pairingCode(text) {\n  const digits = /код\\s*(\\d{4})/i.exec(text);\n  if (digits) return digits[1];\n  const words = /код\\s+([а-яё\\s-]+)/i.exec(text);\n  if (!words) return null;\n  const tokens = [];\n  for (const token of words[1].toLowerCase().replace(/-/g, ' ').trim().split(/\\s+/)) {\n    if (!(token in NUMBER_WORDS)) break;\n    tokens.push(token);\n  }\n  if (!tokens.length) return null;\n  if (tokens.every((token) => NUMBER_WORDS[token] < 10)) {\n    return tokens.map((token) => NUMBER_WORDS[token]).join('').slice(0, 4).padStart(4, '0');\n  }\n  let rest = tokens;\n  while (rest.length > 1 && rest[0] === 'ноль') rest = rest.slice(1);\n  let value;\n  if (tokens[0] === 'ноль' && rest.length >= 3 && NUMBER_WORDS[rest[0]] < 10 && rest.slice(1).some((token) => NUMBER_WORDS[token] >= 10)) {\n    value = NUMBER_WORDS[rest[0]] * 100 + spokenNumber(rest.slice(1));\n  } else {\n    value = spokenNumber(rest);\n  }\n  return value <= 9999 ? String(value).padStart(4, '0') : null;\n}\n\nconst req = $input.first().json.body ?? {};\nconst version = req.version ?? '1.0';\nconst session = req.session ?? {};\nconst utterance = (req.request?.original_utterance ?? '').trim();\nconst base = {\n  yandexUserId: session.user?.user_id ?? session.user_id ?? '',\n  applicationId: session.application?.application_id ?? '',\n  opId: session.session_id ? `${session.session_id}:${session.message_id}` : '',\n  version,\n};\n\nif (SKILL_ID && session.skill_id !== SKILL_ID) {\n  return [{ json: { kind: 'deny', ...base } }];\n}\nconst code = pairingCode(utterance);\nif (code) return [{ json: { kind: 'pair', code, ...base } }];\nif (!utterance || utterance.toLowerCase() === 'ping') {\n  return [{ json: { kind: 'ping', ...base } }];\n}\nreturn [{ json: { kind: 'items', utterance, ...base } }];"
       },
       "id": "a2000000-0000-4000-8000-000000000014",
       "name": "Разобрать запрос Алисы",
@@ -505,7 +505,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "http://host.docker.internal:8090/api/buylist/alice/pair",
+        "url": "https://pocketbase.ab-dev.ru/api/buylist/alice/pair",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
@@ -555,7 +555,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "http://host.docker.internal:8090/api/buylist/alice/resolve",
+        "url": "https://pocketbase.ab-dev.ru/api/buylist/alice/resolve",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
@@ -727,7 +727,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "http://host.docker.internal:8090/api/buylist/alice/ingest",
+        "url": "https://pocketbase.ab-dev.ru/api/buylist/alice/ingest",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
@@ -820,7 +820,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "=http://host.docker.internal:8090/api/buylist/items/{{ $json.itemId }}/category",
+        "url": "=https://pocketbase.ab-dev.ru/api/buylist/items/{{ $json.itemId }}/category",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,

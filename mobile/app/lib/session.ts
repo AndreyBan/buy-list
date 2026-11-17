@@ -37,7 +37,7 @@ export function syncNow(): Promise<void> {
  * so the new items show up even if realtime is down.
  */
 export async function flushVoiceJobs(): Promise<void> {
-  const send = n8nSend(useRuntimeConfig().public.n8nAppUrl, () => pb.authStore.token)
+  const send = n8nSend(`${useRuntimeConfig().public.n8nAppUrl}/webhook/buylist-app`, () => pb.authStore.token)
   let accepted = false
   await flushVoice(getDb(), async (job) => {
     const res = await send(job)

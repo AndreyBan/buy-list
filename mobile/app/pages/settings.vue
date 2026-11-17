@@ -130,7 +130,8 @@ onBeforeUnmount(() => clearInterval(tick))
         <template v-else>
           <template v-if="codeAlive">
             <p class="code" aria-label="Код для Алисы">{{ code }}</p>
-            <p>Скажи: «Алиса, попроси Мой список, код {{ code }}»</p>
+            <p>Скажи: «Алиса, запусти навык Домашние дела».</p>
+            <p>После запуска навыка скажи: «код {{ code }}».</p>
             <p class="hint">Код действует ещё {{ timer }}</p>
           </template>
           <p v-else-if="code" class="hint">Код устарел. Получи новый.</p>

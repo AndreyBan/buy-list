@@ -42,47 +42,79 @@ ssh root@45.91.236.212 'cd /opt/n8n && docker compose pull && docker compose up 
 ssh root@45.91.236.212 'docker run --rm -v n8n_n8n_data:/data -v /root:/backup alpine tar czf /backup/n8n-data-$(date +%F).tgz -C /data . && cp /opt/n8n/.env /root/n8n-env-$(date +%F).bak'
 ```
 
-## PocketBase
+## PocketBase на новом VPS
 
-| Что | Где |
-|-----|-----|
-| Бинарник, миграции, хуки | `/opt/pocketbase/` (пользователь `pocketbase`) |
-| Данные | `/opt/pocketbase/pb_data` |
-| Env (600) | `/opt/pocketbase/.env`: `PUBLIC_BASE_URL`, `BUYLIST_N8N_URL`, `BUYLIST_SECRET` |
-| Сервис | `systemd pocketbase.service`, слушает `127.0.0.1:8090` |
-| Снаружи | `https://3552083-hi85986.twc1.net/pb/` (location в `/etc/nginx/sites-available/n8n`) |
-| Бэкапы | `/var/backups/pocketbase`, cron 03:17, 14 дней |
-| APK | `/opt/pocketbase/pb_public/apk/buylist.apk` → `/pb/apk/buylist.apk` |
+PocketBase работает под systemd на `83.141.68.214`. Публичный адрес — `https://pocketbase.ab-dev.ru`. DNS-запись поддомена должна указывать на IPv4-адрес прокси, который принимает HTTPS. Если прокси работает на VPS, это `83.141.68.214`.
 
-Первая установка — с машины разработчика, из корня репозитория:
+### Первая установка
+
+Из корня репозитория:
 
 ```bash
 bash server/scripts/fetch-pocketbase.sh
-ssh root@45.91.236.212 'useradd --system --home /opt/pocketbase --shell /usr/sbin/nologin pocketbase; mkdir -p /opt/pocketbase/pb_data /opt/pocketbase/pb_public/apk; apt-get install -y sqlite3'
-scp server/bin/pocketbase server/deploy/backup.sh root@45.91.236.212:/opt/pocketbase/
-scp -r server/pb_migrations server/pb_hooks root@45.91.236.212:/opt/pocketbase/
-scp server/deploy/pocketbase.service root@45.91.236.212:/etc/systemd/system/
-ssh root@45.91.236.212 'umask 077; printf "PUBLIC_BASE_URL=https://3552083-hi85986.twc1.net/pb\nBUYLIST_N8N_URL=https://3552083-hi85986.twc1.net\nBUYLIST_SECRET=%s\n" "$(openssl rand -hex 32)" > /opt/pocketbase/.env; chown -R pocketbase:pocketbase /opt/pocketbase; chmod 600 /opt/pocketbase/.env; systemctl daemon-reload; systemctl enable --now pocketbase'
+tar -C server -czf /tmp/buylist-pocketbase.tar.gz bin/pocketbase deploy pb_hooks pb_migrations pb_public
+ssh ban@83.141.68.214 'umask 077; mkdir -p ~/buylist-pocketbase'
+scp /tmp/buylist-pocketbase.tar.gz ban@83.141.68.214:buylist-pocketbase/
+ssh -t ban@83.141.68.214 'cd ~/buylist-pocketbase && tar -xzf buylist-pocketbase.tar.gz && sudo bash deploy/install-pocketbase.sh'
 ```
 
-nginx: вставить `server/deploy/nginx-pb.conf` в server-блок 443 файла `/etc/nginx/sites-available/n8n`, затем:
+Для создания администратора открой туннель со своей машины:
 
 ```bash
-ssh root@45.91.236.212 'cp /etc/nginx/sites-available/n8n /root/nginx-n8n-$(date +%F).bak && nginx -t && systemctl reload nginx'
-curl -s https://3552083-hi85986.twc1.net/pb/api/health
+ssh -N -L 8090:127.0.0.1:8090 ban@83.141.68.214
 ```
 
-Бэкап в cron:
+В браузере открой `http://127.0.0.1:8090/_/` и заверши первичную настройку. Если установщик запросит токен, возьми ссылку из `sudo journalctl -u pocketbase -n 30` и открой её через этот же туннель. В настройках PocketBase укажи публичный App URL и настрой SMTP для входа по коду и приглашений.
+
+### HTTPS через прокси
+
+- Прокси на VPS направляет весь `pocketbase.ab-dev.ru` на `http://127.0.0.1:8090`.
+- Для прокси на другом сервере после создания администратора ограничь входящий TCP 8090 IP-адресом прокси. В `/opt/pocketbase/.env` укажи `POCKETBASE_HTTP=83.141.68.214:8090`, выполни `sudo systemctl restart pocketbase` и направь прокси на `http://83.141.68.214:8090`.
+- Прокси выдаёт сертификат для поддомена, передаёт исходный `Host` и `X-Forwarded-Proto: https`. Для realtime SSE отключи буферизацию и задай таймаут чтения 360 секунд.
+
+Проверка после подключения прокси:
 
 ```bash
-ssh root@45.91.236.212 '(crontab -l 2>/dev/null; echo "17 3 * * * /opt/pocketbase/backup.sh") | crontab -'
+curl --fail https://pocketbase.ab-dev.ru/api/health
 ```
 
-Обновление хуков и миграций:
+### Buy List и n8n
+
+- Собери workflow командой `node n8n/app/build.js --pb-url https://pocketbase.ab-dev.ru` и импортируй его в n8n. Для credential «PocketBase secret» используй значение `BUYLIST_SECRET` из `/opt/pocketbase/.env`.
+- В мобильной сборке задай `NUXT_PUBLIC_PB_URL=https://pocketbase.ab-dev.ru` и `NUXT_PUBLIC_N8N_APP_URL=https://n8n.ab-dev.ru`.
+- APK из `/opt/pocketbase/pb_public/apk/buylist.apk` доступен по `https://pocketbase.ab-dev.ru/apk/buylist.apk`.
+- Для ежедневного резервного копирования установи `sqlite3` и добавь `17 3 * * * /opt/pocketbase/backup.sh` в crontab root.
+
+### Xray REALITY и Caddy на одном VPS
+
+Когда Xray запущен на хосте и принимает публичный TCP 443, Caddy в Docker
+принимает TLS на `127.0.0.1:8443`. Публичный TCP 80 остаётся у Caddy для
+HTTP-01. В этой схеме A-записи обоих поддоменов указывают на `83.141.68.214`.
+
+На VPS, после загрузки скрипта:
 
 ```bash
-scp -r server/pb_migrations server/pb_hooks root@45.91.236.212:/opt/pocketbase/
-ssh root@45.91.236.212 'chown -R pocketbase:pocketbase /opt/pocketbase && systemctl restart pocketbase'
+sudo bash /home/ban/buy-list-xray-caddy.sh
 ```
 
-Секрет `BUYLIST_SECRET` посмотреть на сервере (`cat /opt/pocketbase/.env`); он же — значение credential «PocketBase secret» (`X-Buylist-Secret`) в n8n.
+Скрипт проверяет сертификат и `/healthz` n8n напрямую на локальном порту.
+После успеха настрой `target` (в старых версиях `dest`) Xray на
+`127.0.0.1:8443` и проверь `https://n8n.ab-dev.ru/healthz` снаружи.
+Этот скрипт заменяет прежние скрипты переноса n8n на домен и порт 8443.
+
+Для добавления PocketBase сначала создай администратора через SSH-туннель.
+Затем узнай IPv4-адрес шлюза Docker-сети Caddy:
+
+```bash
+sudo docker inspect caddy-n8n --format '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}'
+```
+
+В `/opt/pocketbase/.env` укажи `POCKETBASE_HTTP=<IPv4 шлюза>:8090` и
+перезапусти PocketBase. Передай этот IPv4-адрес скрипту:
+
+```bash
+sudo bash /home/ban/buy-list-xray-caddy.sh <IPv4 шлюза>
+```
+
+После проверки локального TLS проверь снаружи
+`https://pocketbase.ab-dev.ru/api/health`.

@@ -63,7 +63,8 @@ describe('Alice pairing', () => {
 
     expect(pbMock.send).toHaveBeenCalledWith('/api/buylist/alice/code', { method: 'POST' })
     expect(page.text()).toContain('4821')
-    expect(page.text()).toContain('Скажи: «Алиса, попроси Мой список, код 4821»')
+    expect(page.text()).toContain('Скажи: «Алиса, запусти навык Домашние дела».')
+    expect(page.text()).toContain('После запуска навыка скажи: «код 4821».')
     expect(page.text()).toMatch(/9:5\d|10:00/)
   })
 

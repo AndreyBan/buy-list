@@ -96,7 +96,8 @@ console.log('✓ parse-items');
 
 // --- alice-request ---
 const ALICE = 'Разобрать запрос Алисы';
-const session = { session_id: 'S1', message_id: 7, skill_id: 'skill-a', user: { user_id: 'Y1' }, application: { application_id: 'A1' } };
+const SKILL_ID = '01323302-c76b-4e82-acc2-613512670db4';
+const session = { session_id: 'S1', message_id: 7, skill_id: SKILL_ID, user: { user_id: 'Y1' }, application: { application_id: 'A1' } };
 const aliceReq = (utterance, extra = {}, patch) =>
   run(ALICE, [{ body: { version: '1.0', session: { ...session, ...extra }, request: { original_utterance: utterance } } }], {}, patch)[0];
 assert.deepStrictEqual(aliceReq('попроси Мой список, код 4821'), {
@@ -104,6 +105,13 @@ assert.deepStrictEqual(aliceReq('попроси Мой список, код 4821
 });
 assert.strictEqual(aliceReq('Код  0042 пожалуйста').code, '0042');
 assert.strictEqual(aliceReq('КОД 1234').kind, 'pair');
+assert.strictEqual(aliceReq('код ноль два сорок шесть').code, '0246', 'реальный ответ Алисы: цифры и двузначное число');
+assert.strictEqual(aliceReq('код ноль сто сорок один').code, '0141', 'реальный ответ Алисы: ноль и трёхзначное число');
+assert.strictEqual(aliceReq('код одна тысяча восемьсот десять').code, '1810', 'реальный ответ Алисы: число целиком');
+assert.strictEqual(aliceReq('код ноль ноль четыре два').code, '0042', 'по одной цифре');
+assert.strictEqual(aliceReq('код четыре тысячи восемьсот двадцать один').code, '4821', 'число с тысячами');
+assert.strictEqual(aliceReq('код сорок два').code, '0042', 'без ведущих нулей');
+assert.strictEqual(aliceReq('код хлеб').kind, 'items', 'слова без числа — не код');
 assert.strictEqual(aliceReq('код 123').kind, 'items', 'три цифры — не код');
 assert.strictEqual(aliceReq('код 12345').code, '1234', 'берём первые четыре цифры подряд');
 assert.strictEqual(aliceReq('').kind, 'ping');
@@ -116,14 +124,13 @@ assert.deepStrictEqual(items, {
 assert.strictEqual(aliceReq('купить хлеб', { message_id: 8 }).opId, 'S1:8', 'opId — session_id:message_id');
 assert.strictEqual(aliceReq('купить хлеб', { user: undefined, user_id: 'Y2' }).yandexUserId, 'Y2', 'устаревшее session.user_id');
 assert.strictEqual(aliceReq('купить хлеб', { user: undefined, application: undefined }).yandexUserId, '');
-const lockSkill = (s) => s.replace("const SKILL_ID = '';", "const SKILL_ID = 'skill-a';");
-assert.ok(lockSkill(node(ALICE).parameters.jsCode) !== node(ALICE).parameters.jsCode, 'SKILL_ID должна быть пустой константой');
-assert.strictEqual(aliceReq('купить хлеб', {}, lockSkill).kind, 'items', 'свой skill_id');
-assert.strictEqual(aliceReq('купить хлеб', { skill_id: 'чужой' }, lockSkill).kind, 'deny');
-assert.strictEqual(aliceReq('код 4821', { skill_id: 'чужой' }, lockSkill).kind, 'deny', 'чужой навык не привязывает');
-assert.strictEqual(aliceReq('', { skill_id: 'чужой' }, lockSkill).version, '1.0');
-assert.strictEqual(run(ALICE, [{ body: {} }])[0].kind, 'ping', 'пустое тело');
-assert.strictEqual(run(ALICE, [{}])[0].kind, 'ping', 'нет тела вообще');
+assert.ok(node(ALICE).parameters.jsCode.includes(`const SKILL_ID = '${SKILL_ID}';`), 'SKILL_ID должна быть задана');
+assert.strictEqual(aliceReq('купить хлеб').kind, 'items', 'свой skill_id');
+assert.strictEqual(aliceReq('купить хлеб', { skill_id: 'чужой' }).kind, 'deny');
+assert.strictEqual(aliceReq('код 4821', { skill_id: 'чужой' }).kind, 'deny', 'чужой навык не привязывает');
+assert.strictEqual(aliceReq('', { skill_id: 'чужой' }).version, '1.0');
+assert.strictEqual(run(ALICE, [{ body: {} }])[0].kind, 'deny', 'запрос без skill_id');
+assert.strictEqual(run(ALICE, [{}])[0].kind, 'deny', 'нет тела вообще');
 console.log('✓ alice-request');
 
 // --- categorize ---

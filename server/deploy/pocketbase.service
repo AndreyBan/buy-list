@@ -7,9 +7,10 @@ Wants=network-online.target
 User=pocketbase
 Group=pocketbase
 WorkingDirectory=/opt/pocketbase
+Environment=POCKETBASE_HTTP=127.0.0.1:8090
 EnvironmentFile=/opt/pocketbase/.env
 ExecStart=/opt/pocketbase/pocketbase serve \
-  --http 127.0.0.1:8090 \
+  --http ${POCKETBASE_HTTP} \
   --dir /opt/pocketbase/pb_data \
   --migrationsDir /opt/pocketbase/pb_migrations \
   --hooksDir /opt/pocketbase/pb_hooks \
