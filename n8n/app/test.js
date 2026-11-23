@@ -35,7 +35,10 @@ console.log('✓ категории и промпты');
 
 // --- app-request ---
 const APP = 'Разобрать запрос приложения';
-const appReq = (body, headers = { authorization: 'tok123' }) => run(APP, [{ headers, body }])[0];
+const recordedAt = Date.parse('2026-11-20T22:30:00+03:00');
+const receivedAt = Date.parse('2026-11-21T11:30:00+03:00');
+const fixClock = (code) => code.replaceAll('Date.now()', String(receivedAt));
+const appReq = (body, headers = { authorization: 'tok123' }) => run(APP, [{ headers, body }], {}, fixClock)[0];
 assert.strictEqual(appReq({ groupId: 'g1', text: 'молоко' }).kind, 'bad', 'нет opId');
 assert.strictEqual(appReq({ opId: 'o1', text: 'молоко' }).kind, 'bad', 'нет groupId');
 assert.strictEqual(appReq({ opId: ' ', groupId: 'g1', text: 'молоко' }).kind, 'bad', 'пустой opId');
@@ -44,15 +47,18 @@ assert.strictEqual(appReq({ opId: 'o1', groupId: 'g1', text: '  ' }).kind, 'bad'
 assert.strictEqual(appReq({ opId: 'o1', groupId: 'g1', text: 'молоко' }, {}).kind, 'bad', 'нет токена');
 assert.strictEqual(run(APP, [{ headers: { authorization: 't' } }])[0].kind, 'bad', 'нет тела');
 assert.deepStrictEqual(appReq({ opId: 'o1', groupId: 'g1', text: ' молоко 2 литра ' }), {
-  kind: 'text', opId: 'o1', groupId: 'g1', text: 'молоко 2 литра', token: 'tok123',
+  kind: 'text', opId: 'o1', groupId: 'g1', text: 'молоко 2 литра', token: 'tok123', spokenAt: receivedAt,
 });
 const audio = appReq({ opId: 'o2', groupId: 'g1', audio: 'QUJD', format: 'webm' });
-assert.deepStrictEqual(audio, { kind: 'audio', opId: 'o2', groupId: 'g1', audio: 'QUJD', format: 'webm', token: 'tok123' });
+assert.deepStrictEqual(audio, { kind: 'audio', opId: 'o2', groupId: 'g1', audio: 'QUJD', format: 'webm', token: 'tok123', spokenAt: receivedAt });
 const defFormat = appReq({ opId: 'o2', groupId: 'g1', audio: 'QUJD' });
 assert.strictEqual(defFormat.format, 'm4a', 'формат по умолчанию — заглушка m4a (см. TODO в app-request.js)');
 assert.strictEqual(appReq({ opId: 'o2', groupId: 'g1', audio: 'QUJD', format: 'a"b' }).kind, 'bad', 'формат вне [a-z0-9]');
 assert.strictEqual(appReq({ opId: 'o1', groupId: 'g1', text: 'x' }, { Authorization: 'TokUp' }).token, 'TokUp');
 assert.strictEqual(appReq({ opId: 'o1', groupId: 'g1', text: 'молоко', audio: 'QUJD' }).kind, 'text', 'text важнее audio');
+const voice = { opId: 'offline', groupId: 'g1', audio: 'QUJD', createdAt: recordedAt };
+const delayed = run(APP, [{ headers: { authorization: 'tok' }, body: voice }], {}, fixClock)[0];
+assert.strictEqual(delayed.spokenAt, recordedAt);
 console.log('✓ app-request');
 
 // --- parse-items ---
@@ -98,7 +104,7 @@ console.log('✓ parse-items');
 const ALICE = 'Разобрать запрос Алисы';
 const SKILL_ID = '01323302-c76b-4e82-acc2-613512670db4';
 const session = { session_id: 'S1', message_id: 7, skill_id: SKILL_ID, user: { user_id: 'Y1' }, application: { application_id: 'A1' } };
-const aliceReq = (utterance, extra = {}, patch) =>
+const aliceReq = (utterance, extra = {}, patch = fixClock) =>
   run(ALICE, [{ body: { version: '1.0', session: { ...session, ...extra }, request: { original_utterance: utterance } } }], {}, patch)[0];
 assert.deepStrictEqual(aliceReq('попроси Мой список, код 4821'), {
   kind: 'pair', code: '4821', yandexUserId: 'Y1', applicationId: 'A1', opId: 'S1:7', version: '1.0',
@@ -119,7 +125,7 @@ assert.strictEqual(aliceReq('   ').kind, 'ping');
 assert.strictEqual(aliceReq('Ping').kind, 'ping');
 const items = aliceReq('  купить молоко и хлеб ');
 assert.deepStrictEqual(items, {
-  kind: 'items', utterance: 'купить молоко и хлеб', yandexUserId: 'Y1', applicationId: 'A1', opId: 'S1:7', version: '1.0',
+  kind: 'items', utterance: 'купить молоко и хлеб', yandexUserId: 'Y1', applicationId: 'A1', opId: 'S1:7', version: '1.0', spokenAt: receivedAt,
 });
 assert.strictEqual(aliceReq('купить хлеб', { message_id: 8 }).opId, 'S1:8', 'opId — session_id:message_id');
 assert.strictEqual(aliceReq('купить хлеб', { user: undefined, user_id: 'Y2' }).yandexUserId, 'Y2', 'устаревшее session.user_id');
@@ -132,6 +138,55 @@ assert.strictEqual(aliceReq('', { skill_id: 'чужой' }).version, '1.0');
 assert.strictEqual(run(ALICE, [{ body: {} }])[0].kind, 'deny', 'запрос без skill_id');
 assert.strictEqual(run(ALICE, [{}])[0].kind, 'deny', 'нет тела вообще');
 console.log('✓ alice-request');
+
+// The same phrase is dated differently depending on when it was recorded or spoken.
+const started = aliceReq('позвонить завтра');
+const contextApp = 'Подготовить текст приложения';
+const contextAlice = 'Подготовить фразу Алисы';
+const appText = 'позвонить завтра, записаться в понедельник в 15:00 и купить хлеб 23 ноября';
+const appContext = run(contextApp, [{ text: appText }], { [APP]: [delayed] })[0];
+const aliceContext = run(contextAlice, [{}], { [ALICE]: [started] })[0];
+assert.strictEqual(appContext.referenceDate, '2026-11-20');
+assert.strictEqual(aliceContext.referenceDate, '2026-11-21');
+const reminderItem = (text, phrase, date, time) => ({ text, list: 'todo', reminder: { phrase, date, time } });
+const model = [
+  reminderItem('Позвонить', 'завтра', '2026-11-22'),
+  reminderItem('Записаться в понедельник в 15:00', 'в понедельник в 15:00', '2026-11-23', '15:00'),
+  { ...reminderItem('Хлеб', '23 ноября', '2026-11-23'), list: 'shopping' },
+  reminderItem('Ложная дата', 'послезавтра', '2026-11-22'),
+  reminderItem('Некорректная дата', '23 ноября', '2026-11-31'),
+  reminderItem('Только время', '15:00', '2026-11-23', '15:00'),
+  reminderItem('Некорректное время', 'завтра', '2026-11-21', '25:00'),
+];
+const reminders = run(PARSE, wrapped({ items: model }), { [contextApp]: [appContext] })[0].items;
+assert.strictEqual(reminders[0].text, 'Позвонить завтра');
+assert.deepStrictEqual(reminders.map((item) => item.reminder), [
+  { phrase: 'завтра', date: '2026-11-21', time: '09:00' },
+  { phrase: 'в понедельник в 15:00', date: '2026-11-23', time: '15:00' },
+  undefined, undefined, undefined, undefined, undefined,
+]);
+const parsedAlice = run('Разобрать ответ модели (Алиса)', wrapped({ items: [model[0]] }), { [contextAlice]: [aliceContext] })[0];
+assert.deepStrictEqual(parsedAlice.items[0].reminder, { phrase: 'завтра', date: '2026-11-22', time: '09:00' });
+const preciseContext = {
+  text: 'Позвонить послезавтра. Записаться через три дня. Отправить отчёт 1 декабря в 14:30. Повторить через 4 дня. Напомнить тридцать первого февраля. Проверить завтра или послезавтра.',
+  referenceDate: '2026-11-20',
+};
+const precise = run(PARSE, wrapped({ items: [
+  reminderItem('Позвонить', 'завтра', '2026-11-21'),
+  reminderItem('Записаться', 'через три дня', '2026-11-22', '13:00'),
+  reminderItem('Отправить отчёт', '1 декабря в 14:30', '2026-12-02', '14:00'),
+  reminderItem('Повторить', 'через 4 дня', '2026-11-24'),
+  reminderItem('Напомнить', 'тридцать первого февраля', '2027-03-03'),
+  reminderItem('Проверить', 'завтра или послезавтра', '2026-11-21'),
+] }), { [contextApp]: [preciseContext] })[0].items;
+assert.deepStrictEqual(precise.map((item) => item.reminder), [
+  undefined,
+  { phrase: 'через три дня', date: '2026-11-23', time: '09:00' },
+  { phrase: '1 декабря в 14:30', date: '2026-12-01', time: '14:30' },
+  { phrase: 'через 4 дня', date: '2026-11-24', time: '09:00' },
+  undefined, undefined,
+]);
+console.log('✓ даты голосовых дел');
 
 // --- categorize ---
 const CAT = 'Разобрать категорию';

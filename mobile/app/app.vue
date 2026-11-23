@@ -4,7 +4,8 @@ import { useRouter } from 'vue-router'
 import { App } from '@capacitor/app'
 import { pb, authReady } from './lib/api'
 import { joinByLink, joinMessage } from './lib/invites'
-import { startSession } from './lib/session'
+import { getDb, startSession, syncNow } from './lib/session'
+import { listenForPush, openPushTarget, push, type PushTarget } from './lib/push'
 import { useUi } from './stores/ui'
 
 const ui = useUi()
@@ -44,6 +45,29 @@ async function onLink(url: string) {
 }
 
 let removeLinkListener: (() => void) | undefined
+let removePushListeners: (() => void) | undefined
+
+async function onPush(target: Partial<PushTarget>) {
+  if (!target.groupId) return
+  await startedUp
+  await openPushTarget(target, {
+    currentUser: () => ui.needLogin ? null : pb.authStore.record?.id ?? null,
+    canOpen: async (group) => {
+      await pb.collection('groups').getOne(group)
+      await syncNow()
+      return Boolean(await getDb().groups.get(group))
+    },
+    select: (group, list) => {
+      ui.currentGroup = group
+      ui.currentList = list
+    },
+    openHome: () => router.replace('/'),
+    unavailable: () => {
+      ui.currentGroup = null
+      ui.snackbar = { text: 'Список недоступен' }
+    },
+  })
+}
 
 onMounted(async () => {
   void App.addListener('appUrlOpen', (e) => void onLink(e.url)).then(
@@ -53,6 +77,10 @@ onMounted(async () => {
   void App.getLaunchUrl().then((r) => r?.url && onLink(r.url), () => {})
 
   await authReady()
+  await push.reconcile().catch(() => {})
+  removePushListeners = listenForPush((target) => void onPush(target), () => {
+    if (!ui.needLogin) void push.sync().catch(() => {})
+  })
   if (!pb.authStore.token) {
     ui.needLogin = true
     started()
@@ -62,7 +90,10 @@ onMounted(async () => {
   await startSession().finally(started)
 })
 
-onBeforeUnmount(() => removeLinkListener?.())
+onBeforeUnmount(() => {
+  removeLinkListener?.()
+  removePushListeners?.()
+})
 </script>
 
 <template>

@@ -4,4 +4,5 @@
     <string name="title_activity_main">Buy list</string>
     <string name="package_name">ru.buylist.app</string>
     <string name="custom_url_scheme">ru.buylist.app</string>
+    <string name="group_items_notification_channel">Новые пункты в общих списках</string>
 </resources>

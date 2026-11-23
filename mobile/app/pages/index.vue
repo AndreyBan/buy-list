@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { me } from '../lib/api'
 import type { GroupRow, MemberRow, VoiceJobRow } from '../lib/db'
-import { addItem, clearDone, editText, removeItem, restoreItem, restoreMany, setDone } from '../lib/ops'
+import { addItem, clearDone, clearList, editText, removeItem, restoreItem, restoreMany, setDone } from '../lib/ops'
 import { getHideDone, getLastSeen, setHideDone, setLastSeen } from '../lib/prefs'
 import { createGroup, leaveGroup, renameGroup } from '../lib/groupActions'
 import { getDb } from '../lib/session'
@@ -62,15 +62,35 @@ const groupVoiceJobs = computed(() =>
 )
 
 const groupMembers = computed(() => memberRows.value.filter((m) => m.group === groupId.value))
-const authors = computed<Record<string, Author>>(() => {
-  const out: Record<string, Author> = {}
+const authors = computed<Record<string, Author & { name: string }>>(() => {
+  const out: Record<string, Author & { name: string }> = {}
   for (const m of groupMembers.value) {
     const name = String(m.name || m.email || '?')
-    out[m.user] = { color: String(m.color || '#999'), initial: name.trim().charAt(0).toUpperCase() }
+    out[m.user] = { name, color: String(m.color || '#999'), initial: name.trim().charAt(0).toUpperCase() }
   }
   return out
 })
 const showAuthor = computed(() => !group.value?.is_personal && groupMembers.value.length > 1)
+
+const selectedAuthor = ref<string | null>(null)
+const authorOptions = computed(() => {
+  if (!group.value || group.value.is_personal || list.value !== 'todo') return []
+  const authorIds = new Set(groupItems.value.filter((i) => !i.deleted && i.list === 'todo').map((i) => i.created_by ?? ''))
+  const hasAnonymous = authorIds.delete('')
+  const options = [...authorIds]
+    .map((id) => ({ id, name: authors.value[id]?.name ?? `Неизвестный автор (${id.slice(-6)})` }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'ru'))
+  if (hasAnonymous) options.push({ id: '', name: 'Без автора' })
+  return options
+})
+watch([groupId, list], () => { selectedAuthor.value = null })
+watch(authorOptions, (options) => {
+  if (!options.some((author) => author.id === selectedAuthor.value)) selectedAuthor.value = null
+})
+const filteredItems = computed(() => {
+  const id = selectedAuthor.value
+  return id === null ? groupItems.value : groupItems.value.filter((i) => (i.created_by ?? '') === id)
+})
 
 // --- "new since last visit" badges --------------------------------------------------------------------
 const seen = ref<Record<string, string>>({})
@@ -137,14 +157,20 @@ async function onRemove(id: string) {
 
 // --- menu ------------------------------------------------------------------------------------------------
 const menuOpen = ref(false)
+const canClearList = computed(() => groupItems.value.some((i) => i.list === list.value && !i.deleted))
 
-async function onClearDone() {
-  const ids = await clearDone(db, groupId.value, list.value)
+async function onClearItems(scope: 'done' | 'all') {
+  const clear = scope === 'done' ? clearDone : clearList
+  const ids = await clear(db, groupId.value, list.value)
   if (!ids.length) {
-    ui.snackbar = { text: 'Отмеченных нет' }
+    if (scope === 'done') ui.snackbar = { text: 'Отмеченных нет' }
     return
   }
-  ui.snackbar = { text: `Убрано: ${ids.length}`, actionLabel: 'Отменить', onAction: () => void restoreMany(db, ids) }
+  ui.snackbar = {
+    text: scope === 'done' ? `Убрано: ${ids.length}` : 'Список очищен',
+    actionLabel: 'Отменить',
+    onAction: () => void restoreMany(db, ids),
+  }
 }
 
 function onMembers() {
@@ -170,9 +196,16 @@ function onLeave() {
       <button type="button" class="ico" aria-label="Меню" @click="menuOpen = true">⋮</button>
     </header>
     <ListChips :groups="groups" :current="groupId" :badges="badges" @select="selectGroup" @new-group="createGroup" @join="router.push('/join')" />
+    <div v-if="authorOptions.length" class="author-filter">
+      <label for="author-filter">Автор</label>
+      <select id="author-filter" v-model="selectedAuthor" :class="{ active: selectedAuthor !== null }">
+        <option :value="null">Все авторы</option>
+        <option v-for="author in authorOptions" :key="author.id" :value="author.id">{{ author.name }}</option>
+      </select>
+    </div>
     <div class="body">
       <ItemList
-        :items="groupItems"
+        :items="filteredItems"
         :list="list"
         :hide-done="hideDone"
         :show-author="showAuthor"
@@ -190,8 +223,10 @@ function onLeave() {
     <MenuSheet
       v-if="menuOpen"
       :is-personal="group?.is_personal ?? true"
+      :can-clear-list="canClearList"
       @close="menuOpen = false"
-      @clear-done="onClearDone"
+      @clear-done="onClearItems('done')"
+      @clear-list="onClearItems('all')"
       @members="onMembers"
       @rename="onRename"
       @leave="onLeave"
@@ -207,5 +242,8 @@ function onLeave() {
 .title { flex: 1; margin: 0; font-size: 18px; font-weight: 700; }
 .ico { width: 34px; height: 34px; border: none; border-radius: 50%; background: none; font-size: 16px; color: #444; }
 .ico.on { background: #e3e8ff; color: #3651d4; }
+.author-filter { display: flex; align-items: center; gap: 8px; padding: 2px 14px 6px; font-size: 13px; color: #555; }
+.author-filter select { min-width: 0; max-width: 100%; min-height: 36px; padding: 0 8px; border: 1px solid #d5d5df; border-radius: 8px; background: #fff; color: #1d1d1f; font: inherit; text-overflow: ellipsis; }
+.author-filter select.active { border-color: #3651d4; background: #e3e8ff; color: #3651d4; }
 .body { flex: 1; overflow-y: auto; padding: 6px 14px; }
 </style>

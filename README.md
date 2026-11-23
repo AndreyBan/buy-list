@@ -274,11 +274,13 @@ Credentials (Header Auth):
 
 | Путь | Кто зовёт | Что делает |
 |---|---|---|
-| `POST /webhook/buylist-app` | приложение | Заголовок `Authorization: <токен PocketBase>`, тело `{opId, groupId, text}` или `{opId, groupId, audio: <base64>, format}`. Аудио распознаётся (RouterAI), текст разбирается моделью, пункты уходят в `POST /api/buylist/ingest` с токеном пользователя. Ответ: тело и статус ingest (`200 {items}`; ошибки PocketBase 401/403/400 пробрасываются как есть), `422 {code:'parse_failed'}` — не удалось распознать речь или модель не вернула JSON, `400 {code:'bad_request'}` — в запросе нет токена, `opId`, `groupId` или текста/аудио, `502 {code:'upstream_unavailable'}` — модель или PocketBase недоступны (приложение повторит позже) |
+| `POST /webhook/buylist-app` | приложение | Заголовок `Authorization: <токен PocketBase>`, тело `{opId, groupId, text}` или `{opId, groupId, audio: <base64>, format}`. Необязательный `createdAt` в миллисекундах UNIX задаёт время записи для разбора относительных дат. Аудио распознаётся (RouterAI), текст разбирается моделью, пункты уходят в `POST /api/buylist/ingest` с токеном пользователя. Ответ: тело и статус ingest (`200 {items}`; ошибки PocketBase 401/403/400 пробрасываются как есть), `422 {code:'parse_failed'}` — не удалось распознать речь или модель не вернула JSON, `400 {code:'bad_request'}` — в запросе нет токена, `opId`, `groupId` или текста/аудио, `502 {code:'upstream_unavailable'}` — модель или PocketBase недоступны (приложение повторит позже) |
 | `POST /webhook/buylist-categorize` | PocketBase | Защищён Header Auth «PocketBase secret». Тело `{itemId, text}`. Отвечает сразу, потом модель выбирает категорию и n8n вызывает `POST /api/buylist/items/{id}/category` |
 | `POST /webhook/alice-buylist` | Яндекс Диалоги | «код 4821» — привязка Алисы к аккаунту; пустая фраза или `ping` — проверка связи; остальное — пункты в группу, выбранную в приложении. Алиса отвечает «Записала.» до разбора фразы моделью |
 
 Категории продублированы в `n8n/app/prompt.js` (код-узлы n8n ничего не импортируют); `n8n/app/test.js` сверяет список с `server/pb_hooks/lib/util.js`.
+
+Обе голосовые ветки передают для дел с датой `reminder: {date, time, phrase}`. Новые и перенесённые даты в общем списке дел синхронизируются с календарями участников, настроивших Google Календарь `Buy List` или календарь Android. Время по умолчанию — 09:00 по Москве. [Настройка Google OAuth и проверка](DEPLOY.md#напоминания-в-google-календаре)
 
 ### Формат аудио
 

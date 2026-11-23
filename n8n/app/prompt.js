@@ -15,6 +15,7 @@ const PROMPT = `Ты превращаешь надиктованный текс�
 2. Количество вынеси в поле qty: "Молоко" + qty "2 л"; уточнения без количества оставь в тексте («Позвонить маме вечером»). Пункт начинай с заглавной буквы.
 3. Для каждого пункта укажи list: "shopping" — если это нужно купить, "todo" — если это нужно сделать.
 4. Для покупок укажи category из списка: ${LIST}. Для дел category = "Дела".
+5. На входе JSON с полями text (диктовка) и referenceDate (дата диктовки по Москве). Для дела с явно названной датой добавь reminder: {"date":"YYYY-MM-DD","time":"HH:mm","phrase":"точная цитата из text"}. Считай «сегодня», «завтра», «послезавтра», дни недели и «через N дней» от referenceDate. Для календарной даты без года используй ближайшее наступление этой даты. Для времени без даты, неоднозначной или невозможной даты не добавляй reminder. Если точное время не названо, пропусти поле time. В phrase включи дату и время, если названо, без названия самого дела. Сохрани эту фразу также в text пункта. Каждому делу назначай только ту дату, которая к нему относится.
 
 Ответь ТОЛЬКО JSON без пояснений и без markdown. Если пунктов нет — пустой массив:
 {"items":[{"text":"...","qty":"...","list":"shopping","category":"..."}]}`;
@@ -25,7 +26,10 @@ const CATEGORY_PROMPT = `Определи категорию товара из �
 
 // Код узла из файла рядом: пустой список в CATEGORIES = [] с маркером-комментарием заменяется на список категорий.
 function nodeCode(file) {
-  return fs.readFileSync(path.join(__dirname, file), 'utf8').trimEnd().replace('/*CATEGORIES*/[]', JSON.stringify(CATEGORIES));
+  const code = fs.readFileSync(path.join(__dirname, file), 'utf8').trimEnd().replace('/*CATEGORIES*/[]', JSON.stringify(CATEGORIES));
+  if (file !== 'parse-items.js') return code;
+  const helpers = fs.readFileSync(path.join(__dirname, '../../server/pb_hooks/lib/reminderDates.js'), 'utf8');
+  return code.replace('/*REMINDER_DATE_HELPERS*/', () => helpers.split('\nmodule.exports')[0].trimEnd());
 }
 
 module.exports = { CATEGORIES, PROMPT, CATEGORY_PROMPT, nodeCode };

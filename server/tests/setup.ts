@@ -1,6 +1,6 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { createServer } from 'node:net'
-import { mkdtempSync, rmSync, existsSync } from 'node:fs'
+import { cpSync, mkdtempSync, rmSync, existsSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -60,16 +60,26 @@ export function currentPb(): Pb {
 export interface StartOptions {
   /** Base URL for BUYLIST_N8N_URL (default: a closed port, so nothing answers). */
   n8nUrl?: string
+  push?: boolean
+  extraHooks?: string
+  env?: Record<string, string>
 }
 
 export async function startPb(opts: StartOptions = {}): Promise<Pb> {
   if (!existsSync(BIN)) throw new Error(`${BIN} missing; run server/scripts/fetch-pocketbase.sh`)
   const dir = mkdtempSync(join(tmpdir(), 'buylist-pb-'))
   const mailLog = join(dir, 'mail.log')
+  let hooks = join(SERVER, 'pb_hooks')
+  if (opts.extraHooks) {
+    const source = hooks
+    hooks = join(dir, 'hooks')
+    cpSync(source, hooks, { recursive: true })
+    writeFileSync(join(hooks, 'test.pb.js'), opts.extraHooks)
+  }
   const common = [
     '--dir', join(dir, 'pb_data'),
     '--migrationsDir', join(SERVER, 'pb_migrations'),
-    '--hooksDir', join(SERVER, 'pb_hooks'),
+    '--hooksDir', hooks,
     '--publicDir', join(SERVER, 'pb_public'),
     '--hooksWatch=false',
   ]
@@ -79,6 +89,8 @@ export async function startPb(opts: StartOptions = {}): Promise<Pb> {
     PUBLIC_BASE_URL: 'http://test.local',
     BUYLIST_N8N_URL: opts.n8nUrl ?? 'http://127.0.0.1:9', // default: nothing listens here
     BUYLIST_MAIL_LOG: mailLog,
+    BUYLIST_PUSH_ENABLED: opts.push ? '1' : '0',
+    ...opts.env,
   }
 
   execFileSync(BIN, ['superuser', 'upsert', SU_EMAIL, SU_PASSWORD, ...common], { env, stdio: 'pipe' })

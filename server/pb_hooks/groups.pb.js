@@ -19,8 +19,23 @@ onRecordAfterCreateSuccess((e) => {
   e.next()
 }, "groups")
 
+onRecordCreate((e) => {
+  const { syncMemberReminders } = require(`${__hooks}/lib/groupCalendar.js`)
+  const app = e.app
+  try {
+    app.runInTransaction((tx) => {
+      e.app = tx
+      e.next()
+      syncMemberReminders(tx, e.record.getString("user"), e.record.getString("group"))
+    })
+  } finally {
+    e.app = app
+  }
+}, "memberships")
+
 routerAdd("POST", "/api/buylist/groups/{id}/leave", (e) => {
   const { httpError } = require(`${__hooks}/lib/util.js`)
+  const { markFutureRemindersForDeletion } = require(`${__hooks}/lib/calendarReminders.js`)
   const groupId = e.request.pathValue("id")
   const userId = e.auth.id
 
@@ -46,6 +61,7 @@ routerAdd("POST", "/api/buylist/groups/{id}/leave", (e) => {
     }
 
     tx.delete(mine[0])
+    markFutureRemindersForDeletion(tx, "group_id = {:groupId} && connection.user = {:userId}", { groupId, userId })
     const rest = tx.findRecordsByFilter("memberships", "group = {:g}", "joined_at,@rowid", 1, 0, { g: groupId })
     if (rest.length === 0) {
       tx.delete(group) // cascades to items, invites, ...
@@ -65,6 +81,7 @@ routerAdd("POST", "/api/buylist/groups/{id}/leave", (e) => {
 
 routerAdd("POST", "/api/buylist/groups/{id}/members/{userId}/remove", (e) => {
   const { httpError } = require(`${__hooks}/lib/util.js`)
+  const { markFutureRemindersForDeletion } = require(`${__hooks}/lib/calendarReminders.js`)
   const groupId = e.request.pathValue("id")
   const targetId = e.request.pathValue("userId")
 
@@ -91,6 +108,7 @@ routerAdd("POST", "/api/buylist/groups/{id}/members/{userId}/remove", (e) => {
       return
     }
     tx.delete(rows[0])
+    markFutureRemindersForDeletion(tx, "group_id = {:groupId} && connection.user = {:targetId}", { groupId, targetId })
   })
 
   if (err) throw httpError(err[0], err[1], err[2])

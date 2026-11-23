@@ -1,0 +1,23 @@
+{
+    default_sni 83.141.68.214
+}
+
+https://83.141.68.214 {
+    reverse_proxy n8n:5678
+    tls {
+        issuer acme {
+            profile shortlived
+        }
+    }
+}
+
+# Buy List: n8n.ab-dev.ru
+n8n.ab-dev.ru {
+    tls {
+        issuer acme {
+            disable_tlsalpn_challenge
+        }
+    }
+    reverse_proxy n8n:5678
+}
+# End Buy List: n8n.ab-dev.ru

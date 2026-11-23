@@ -3,24 +3,72 @@
 
 // Client create: created_by is always the caller (superusers keep whatever they send).
 onRecordCreateRequest((e) => {
-  if (e.auth && e.auth.collection().name === "users") e.record.set("created_by", e.auth.id)
-  e.next()
+  if (!e.auth || e.auth.collection().name !== "users") return e.next()
+  const user = e.auth.id
+  e.record.set("created_by", user)
+  const source = e.record.getString("source")
+  if (e.record.getString("list") !== "todo" || (source && source !== "text") || e.record.getBool("deleted") || e.record.getBool("done")) {
+    return e.next()
+  }
+
+  const { typedReminder } = require(`${__hooks}/lib/typedReminder.js`)
+  const { calendarTarget, saveReminder } = require(`${__hooks}/lib/calendarReminders.js`)
+  const { saveDeviceReminder } = require(`${__hooks}/lib/deviceCalendar.js`)
+  const { sharedGroup, saveGroupReminder } = require(`${__hooks}/lib/groupCalendar.js`)
+  // PocketBase normalizes the request's autodate fields before this hook. Read the original timestamp only for relative reminders.
+  const body = new DynamicModel({ created: "" })
+  try { e.bindBody(body) } catch (_) { /* draft timestamp is optional */ }
+  const reminder = typedReminder(e.record.getString("text"), body.created, Date.now())
+  if (!reminder) return e.next()
+
+  const app = e.app
+  try {
+    app.runInTransaction((tx) => {
+      e.app = tx
+      e.next()
+      if (sharedGroup(tx, e.record.getString("group"))) {
+        saveGroupReminder(tx, e.record, reminder)
+        return
+      }
+      const target = calendarTarget(tx, user)
+      if (target?.device) saveDeviceReminder(tx, user, target.device, e.record, reminder)
+      else if (target) saveReminder(tx, target.connectionId, e.record, reminder)
+    })
+  } finally {
+    e.app = app
+  }
 }, "items")
 
 // Client update: when done flips to true, done_by / done_at are the caller and now.
 // The caller is also published for the model hook, which records who undid / deleted the item.
 onRecordUpdateRequest((e) => {
   const { nowDate } = require(`${__hooks}/lib/events.js`)
+  const { editGroupReminder, sharedGroup } = require(`${__hooks}/lib/groupCalendar.js`)
+  const { markFutureRemindersForDeletion } = require(`${__hooks}/lib/calendarReminders.js`)
   const key = "item-actor:" + e.record.id // read by the model hook below
   const isUser = e.auth && e.auth.collection().name === "users"
-  if (isUser && !e.record.original().getBool("done") && e.record.getBool("done")) {
+  const before = e.record.original()
+  const completed = !before.getBool("done") && e.record.getBool("done")
+  const deleted = !before.getBool("deleted") && e.record.getBool("deleted")
+  const previousText = before.getString("text")
+  const edited = e.record.getString("text") !== previousText
+  if (isUser && completed) {
     e.record.set("done_by", e.auth.id)
     e.record.set("done_at", nowDate())
   }
   if (isUser) $app.store().set(key, e.auth.id)
+  const app = e.app
   try {
-    e.next()
+    if (!isUser || e.record.getString("list") !== "todo" || !(edited || completed || deleted) ||
+        !sharedGroup(app, e.record.getString("group"))) return e.next()
+    app.runInTransaction((tx) => {
+      e.app = tx
+      e.next()
+      if (edited) editGroupReminder(tx, e.record, previousText, Date.now())
+      if (completed || deleted) markFutureRemindersForDeletion(tx, "item_id = {:item}", { item: e.record.id })
+    })
   } finally {
+    e.app = app
     $app.store().remove(key)
   }
 }, "items")

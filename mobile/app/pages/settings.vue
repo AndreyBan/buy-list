@@ -1,9 +1,15 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { App } from '@capacitor/app'
+import { Capacitor, type PluginListenerHandle } from '@capacitor/core'
 import { pb } from '../lib/api'
 import type { GroupRow } from '../lib/db'
 import { endSession, getDb } from '../lib/session'
+import { hasAndroidPush, push, type PushStatus } from '../lib/push'
+import { googleCalendar, type CalendarStatus } from '../lib/googleCalendar'
+import { hasDeviceCalendar } from '../lib/deviceCalendar'
+import DeviceCalendarSettings from '../components/DeviceCalendarSettings.vue'
 import Snackbar from '../components/Snackbar.vue'
 import { useUi } from '../stores/ui'
 
@@ -24,6 +30,15 @@ const now = ref(Date.now())
 const requesting = ref(false)
 const codeError = ref(false)
 const loggingOut = ref(false)
+const pushStatus = ref<PushStatus>()
+const pushBusy = ref(false)
+const pushError = ref(false)
+const calendarStatus = ref<CalendarStatus>()
+const calendarBusy = ref(false)
+const calendarLoadFailed = ref(false)
+const calendarError = ref('')
+let calendarResume: Promise<PluginListenerHandle> | undefined
+let calendarStatusRequest = 0
 
 const paired = computed(() => !!(link.value?.yandex_user_id || link.value?.application_id))
 const secondsLeft = computed(() => Math.max(0, Math.ceil((expiresAt.value - now.value) / 1000)))
@@ -99,13 +114,84 @@ async function logout() {
   await router.replace('/login')
 }
 
+async function refreshPushStatus() {
+  pushStatus.value = await push.state()
+}
+
+async function togglePush() {
+  if (pushBusy.value) return
+  pushBusy.value = true
+  pushError.value = false
+  try {
+    if (pushStatus.value?.enabled) await push.disable()
+    else await push.enable()
+    await refreshPushStatus()
+  } catch {
+    pushError.value = true
+    await refreshPushStatus().catch(() => {})
+  } finally {
+    pushBusy.value = false
+  }
+}
+
+async function refreshCalendar() {
+  const request = ++calendarStatusRequest
+  try {
+    const status = await googleCalendar.status()
+    if (request !== calendarStatusRequest) return
+    calendarStatus.value = status
+    calendarLoadFailed.value = false
+  } catch (error) {
+    if (request !== calendarStatusRequest) return
+    if ((error as { status?: number })?.status === 404) calendarStatus.value = 'unavailable'
+    else calendarLoadFailed.value = true
+  }
+}
+
+async function connectCalendar() {
+  if (calendarBusy.value) return
+  calendarBusy.value = true
+  calendarError.value = ''
+  try {
+    await googleCalendar.connect()
+  } catch {
+    calendarError.value = 'Не удалось открыть подключение Google. Попробуй ещё раз.'
+  } finally {
+    calendarBusy.value = false
+  }
+}
+
+async function disconnectCalendar() {
+  if (calendarBusy.value) return
+  calendarBusy.value = true
+  calendarError.value = ''
+  try {
+    await googleCalendar.disconnect()
+    calendarStatus.value = 'disconnected'
+    await refreshCalendar()
+  } catch {
+    calendarError.value = 'Не удалось отключить календарь. Попробуй ещё раз.'
+  } finally {
+    calendarBusy.value = false
+  }
+}
+
 onMounted(async () => {
   void loadLink()
+  void refreshCalendar()
+  if (Capacitor.isNativePlatform()) calendarResume = App.addListener('resume', refreshCalendar)
+  else window.addEventListener('focus', refreshCalendar)
+  if (hasAndroidPush) void refreshPushStatus().catch(() => { pushError.value = true })
   // Filled by the sync; a snapshot is enough for this screen. The personal list comes first, as on the main screen.
   groups.value = (await db.groups.toArray()).sort((a, b) => Number(b.is_personal === true) - Number(a.is_personal === true))
 })
 
-onBeforeUnmount(() => clearInterval(tick))
+onBeforeUnmount(() => {
+  clearInterval(tick)
+  calendarStatusRequest++
+  window.removeEventListener('focus', refreshCalendar)
+  void calendarResume?.then((listener) => listener.remove()).catch(() => {})
+})
 </script>
 
 <template>
@@ -142,6 +228,46 @@ onBeforeUnmount(() => clearInterval(tick))
       </div>
     </section>
 
+    <section v-if="calendarLoadFailed || (calendarStatus && calendarStatus !== 'unavailable')">
+      <h2>Google Календарь</h2>
+      <div class="card">
+        <p v-if="calendarStatus === 'connected'" class="ok">Календарь Buy List подключён</p>
+        <p v-else-if="calendarStatus === 'reconnect_required'" class="hint">Подключи Google заново, чтобы получать напоминания.</p>
+        <p v-else-if="calendarStatus === 'disconnected'" class="hint">Голосовые дела с датой появятся в отдельном календаре Buy List.</p>
+        <button v-if="calendarStatus === 'disconnected' || calendarStatus === 'reconnect_required'" type="button" class="primary" :disabled="calendarBusy" @click="connectCalendar">
+          {{ calendarStatus === 'reconnect_required' ? 'Подключить заново' : 'Подключить Google Календарь' }}
+        </button>
+        <button v-if="calendarStatus === 'connected' || calendarStatus === 'reconnect_required'" type="button" :disabled="calendarBusy" @click="disconnectCalendar">
+          Отключить календарь
+        </button>
+        <p v-if="calendarError" class="error" role="alert">{{ calendarError }}</p>
+        <p v-else-if="calendarLoadFailed" class="hint">Не удалось проверить подключение календаря.</p>
+        <button v-if="calendarLoadFailed" type="button" :disabled="calendarBusy" @click="refreshCalendar">Проверить подключение</button>
+      </div>
+    </section>
+
+    <DeviceCalendarSettings v-if="hasDeviceCalendar" />
+
+    <section v-if="hasAndroidPush">
+      <h2>Уведомления</h2>
+      <div class="card">
+        <button
+          type="button"
+          role="switch"
+          class="push-switch"
+          :aria-checked="pushStatus?.enabled ?? false"
+          :disabled="pushBusy || !pushStatus?.available"
+          @click="togglePush"
+        >
+          <span>Уведомления о новых пунктах</span>
+          <small aria-hidden="true">{{ pushStatus?.enabled ? 'Вкл.' : 'Выкл.' }}</small>
+        </button>
+        <p v-if="pushError" class="error">Не удалось подключить уведомления. Приложение повторит попытку при подключении к сети.</p>
+        <p v-else-if="pushStatus && !pushStatus.available" class="hint">На этом устройстве push-уведомления недоступны.</p>
+        <p v-else-if="pushStatus && !pushStatus.permitted" class="hint">Для получения push разрешите уведомления в настройках Android.</p>
+      </div>
+    </section>
+
     <section>
       <h2>Аккаунт</h2>
       <button type="button" class="danger" :disabled="loggingOut" @click="logout">Выйти из аккаунта</button>
@@ -165,6 +291,8 @@ h2 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: #666; text-trans
 select { font: inherit; padding: 10px; border-radius: 10px; border: 1px solid #ccc; background: #fff; }
 button { font: inherit; padding: 12px; border: none; border-radius: 10px; background: #e7e7ec; color: #1d1d1f; width: 100%; }
 button.primary { background: #3651d4; color: #fff; }
+.push-switch { display: flex; justify-content: space-between; align-items: center; gap: 8px; text-align: left; }
+button[aria-checked="true"] { background: #e3e8ff; color: #3651d4; }
 button.danger { color: #c0392b; }
 .back { width: auto; }
 .hint { color: #555; }

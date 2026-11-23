@@ -73,4 +73,4 @@ if (code) return [{ json: { kind: 'pair', code, ...base } }];
 if (!utterance || utterance.toLowerCase() === 'ping') {
   return [{ json: { kind: 'ping', ...base } }];
 }
-return [{ json: { kind: 'items', utterance, ...base } }];
+return [{ json: { kind: 'items', utterance, spokenAt: Date.now(), ...base } }];

@@ -60,6 +60,47 @@ async function mountPage() {
 const texts = (page: VueWrapper) => page.findAll('.it .text').map((t) => t.text())
 
 describe('main screen', () => {
+  test('a shared todo list can be filtered by author independently of completed items and other lists', async () => {
+    await db.members.bulkPut([
+      { group: 'f', user: 'u1', name: 'Иван' },
+      { group: 'f', user: 'u2', name: 'Ольга' },
+    ])
+    await db.items.bulkPut([
+      item('5', 'Позвонить', { group: 'f', list: 'todo' }),
+      item('6', 'Оплатить счёт', { group: 'f', list: 'todo', created_by: 'u2' }),
+      item('7', 'Отправить письмо', { group: 'f', list: 'todo', created_by: 'u2', done: true }),
+      item('8', 'Старая задача', { group: 'f', list: 'todo', created_by: '' }),
+    ])
+    const page = await mountPage()
+    const authorFilter = () => page.find('#author-filter')
+    const switchList = (label: string) => page.findAll('.tab').find((b) => b.text().includes(label))!.trigger('click')
+
+    await switchList('Дела')
+    expect(authorFilter().exists()).toBe(false)
+    await page.findAll('.chip').find((c) => c.text().startsWith('Семья'))!.trigger('click')
+    expect(texts(page)).toEqual(['Позвонить', 'Оплатить счёт', 'Отправить письмо', 'Старая задача'])
+    expect(authorFilter().exists()).toBe(true)
+    expect(authorFilter().findAll('option').map((option) => option.text())).toEqual([
+      'Все авторы', 'Иван', 'Ольга', 'Без автора',
+    ])
+    await authorFilter().setValue('u2')
+    expect(texts(page)).toEqual(['Оплатить счёт', 'Отправить письмо'])
+
+    await page.find('[aria-label="Скрыть отмеченные"]').trigger('click')
+    expect(texts(page)).toEqual(['Оплатить счёт'])
+    expect(page.text()).toContain('1 отмеченных скрыто')
+    await authorFilter().setValue(authorFilter().get('option').element.value)
+    expect(texts(page)).toEqual(['Позвонить', 'Оплатить счёт', 'Старая задача'])
+    await authorFilter().setValue('')
+    expect(texts(page)).toEqual(['Старая задача'])
+
+    await switchList('Покупки')
+    expect(authorFilter().exists()).toBe(false)
+    expect(texts(page)).toEqual(['Чужой'])
+    await switchList('Дела')
+    expect(texts(page)).toEqual(['Позвонить', 'Оплатить счёт', 'Старая задача'])
+  })
+
   test('«Убрать отмеченные» hides the done items, «Отменить» in the snackbar brings them back', async () => {
     const page = await mountPage()
     expect(texts(page)).toEqual(['Молоко', 'Хлеб', 'Сыр'])
@@ -74,6 +115,40 @@ describe('main screen', () => {
     await page.find('.snackbar .action').trigger('click')
     await vi.waitFor(() => expect(texts(page)).toEqual(['Молоко', 'Хлеб', 'Сыр']))
     expect(page.find('.snackbar').exists()).toBe(false)
+  })
+
+  test('«Очистить список» removes every active item in the selected list and group and can be undone', async () => {
+    await db.items.bulkPut([
+      item('5', 'Позвонить', { group: 'f', list: 'todo' }),
+      item('6', 'Оплатить счёт', { group: 'f', list: 'todo', done: true }),
+      item('7', 'Старый пункт', { group: 'f', list: 'todo', deleted: true }),
+      item('8', 'Записаться к врачу', { list: 'todo' }),
+    ])
+    const page = await mountPage()
+    await page.findAll('.chip').find((c) => c.text().startsWith('Семья'))!.trigger('click')
+    await page.findAll('.tab').find((b) => b.text().includes('Дела'))!.trigger('click')
+    await page.find('[aria-label="Скрыть отмеченные"]').trigger('click')
+    expect(texts(page)).toEqual(['Позвонить'])
+    expect(page.text()).toContain('1 отмеченных скрыто')
+
+    await page.find('[aria-label="Меню"]').trigger('click')
+    const clearListEntry = () => page.findAll('[role=menuitem]').find((b) => b.text() === 'Очистить список')
+    expect(clearListEntry()).toBeDefined()
+    await clearListEntry()!.trigger('click')
+    await vi.waitFor(() => expect(texts(page)).toEqual([]))
+    expect(page.text()).not.toContain('отмеченных скрыто')
+    expect((await db.outbox.toArray()).map((op) => op.kind === 'patch' ? [op.itemId, op.fields] : op)).toEqual([
+      ['5', { deleted: true }],
+      ['6', { deleted: true }],
+    ])
+
+    await page.find('[aria-label="Меню"]').trigger('click')
+    expect(clearListEntry()!.attributes()).toHaveProperty('disabled')
+    await page.find('.scrim').trigger('click')
+    await page.find('.snackbar .action').trigger('click')
+    await vi.waitFor(() => expect(texts(page)).toEqual(['Позвонить']))
+    expect(await db.items.get('6')).toMatchObject({ done: true, deleted: false })
+    expect((await db.items.get('7'))?.deleted).toBe(true)
   })
 
   test('voice jobs of the shown group appear as placeholders and vanish when n8n took them', async () => {
@@ -92,10 +167,10 @@ describe('main screen', () => {
     expect(page.find('[aria-label="Голос"]').exists()).toBe(true)
   })
 
-  test('the personal group menu has only «Убрать отмеченные» and «Настройки»', async () => {
+  test('the personal group menu has list actions and settings', async () => {
     const page = await mountPage()
     await page.find('[aria-label="Меню"]').trigger('click')
-    expect(page.findAll('[role=menuitem]').map((b) => b.text())).toEqual(['Убрать отмеченные', 'Настройки'])
+    expect(page.findAll('[role=menuitem]').map((b) => b.text())).toEqual(['Убрать отмеченные', 'Очистить список', 'Настройки'])
   })
 
   test('the eye hides done items and shows the count; the choice is remembered', async () => {
@@ -134,7 +209,7 @@ describe('main screen', () => {
     await page.findAll('.chip').find((c) => c.text().startsWith('Семья'))!.trigger('click')
     await page.find('[aria-label="Меню"]').trigger('click')
     expect(page.findAll('[role=menuitem]').map((b) => b.text())).toEqual([
-      'Убрать отмеченные', 'Участники и приглашение', 'Переименовать', 'Выйти из группы', 'Настройки',
+      'Убрать отмеченные', 'Очистить список', 'Участники и приглашение', 'Переименовать', 'Выйти из группы', 'Настройки',
     ])
     window.confirm = vi.fn(() => true)
     await page.findAll('[role=menuitem]').find((b) => b.text() === 'Выйти из группы')!.trigger('click')

@@ -141,7 +141,7 @@ describe('voice queue', () => {
 })
 
 describe('n8nSend', () => {
-  test('posts {opId, groupId, ...payload} with the token and a timeout signal', async () => {
+  test('posts the original recording time, payload, and token with a timeout signal', async () => {
     const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => new Response('{}', { status: 200 }))
     vi.stubGlobal('fetch', fetchMock)
     const send = n8nSend('https://n8n.test/webhook/buylist-app', () => 'tok')
@@ -151,7 +151,7 @@ describe('n8nSend', () => {
     expect(url).toBe('https://n8n.test/webhook/buylist-app')
     expect(init.method).toBe('POST')
     expect(init.headers).toEqual({ Authorization: 'tok', 'Content-Type': 'application/json' })
-    expect(JSON.parse(init.body as string)).toEqual({ opId: 'op1', groupId: 'g1', audio: 'QQ==', format: 'aac' })
+    expect(JSON.parse(init.body as string)).toEqual({ opId: 'op1', groupId: 'g1', audio: 'QQ==', format: 'aac', createdAt: 1 })
     expect(init.signal).toBeInstanceOf(AbortSignal)
   })
 

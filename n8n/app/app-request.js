@@ -20,5 +20,9 @@ const format = str(body.format) || DEFAULT_AUDIO_FORMAT;
 if (!token || !opId || !groupId || (!text && !audio) || !/^[a-z0-9]{1,10}$/i.test(format)) {
   return [{ json: { kind: 'bad' } }];
 }
-if (text) return [{ json: { kind: 'text', opId, groupId, text, token } }];
-return [{ json: { kind: 'audio', opId, groupId, audio, format, token } }];
+const receivedAt = Date.now();
+const spokenAt = Number.isSafeInteger(body.createdAt) && body.createdAt > 0 && body.createdAt <= receivedAt
+  ? body.createdAt : receivedAt;
+const context = { opId, groupId, token, spokenAt };
+if (text) return [{ json: { kind: 'text', ...context, text } }];
+return [{ json: { kind: 'audio', ...context, audio, format } }];

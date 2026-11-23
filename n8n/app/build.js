@@ -36,7 +36,12 @@ const ID = (n) => `c2000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const webhook = (name, path_, y, parameters, extra) =>
   add(name, 'n8n-nodes-base.webhook', 2, [0, y], { httpMethod: 'POST', path: path_, options: {}, ...parameters },
     { webhookId: `b2000000-0000-4000-8000-${String(seq + 1).padStart(12, '0')}`, ...extra });
-const code = (name, file, position) => add(name, 'n8n-nodes-base.code', 2, position, { jsCode: nodeCode(file) });
+const code = (name, file, position, bind = []) => {
+  const [marker, node] = bind;
+  const jsCode = marker ? nodeCode(file).replace(`/*${marker}*/''`, JSON.stringify(node)) : nodeCode(file);
+  return add(name, 'n8n-nodes-base.code', 2, position, { jsCode });
+};
+const voicePromptInput = 'JSON.stringify({ text: $json.text, referenceDate: $json.referenceDate })';
 const check = (name, left, position) => add(name, 'n8n-nodes-base.if', 2.2, position, {
   conditions: {
     options: { caseSensitive: true, leftValue: '', typeValidation: 'strict', version: 2 },
@@ -96,6 +101,7 @@ const pb = (name, url, jsonBody, position, { tolerant = false } = {}) => add(nam
 
 // ============ 1. Приложение ============
 const APP = 'Разобрать запрос приложения';
+const APP_CONTEXT = 'Подготовить текст приложения';
 webhook('Приложение Webhook', 'buylist-app', 0, { responseMode: 'responseNode' });
 code(APP, 'app-request.js', [240, 0]);
 switchOn('Тип запроса', ['text', 'audio', 'bad'], [460, 0]);
@@ -109,8 +115,9 @@ add('Распознать речь (RouterAI)', 'n8n-nodes-base.httpRequest', 4.
   jsonBody: `={{ JSON.stringify({ model: 'openai/whisper-large-v3', language: 'ru', input_audio: { data: $json.audio, format: $json.format } }) }}`,
   options: { timeout: 60000 },
 }, { credentials: RouterAI, onError: 'continueErrorOutput' });
-llm('Разобрать запрос (RouterAI)', PROMPT, '$json.text', [940, 0], { onError: 'continueErrorOutput' });
-code('Разобрать ответ модели', 'parse-items.js', [1180, 0]);
+code(APP_CONTEXT, 'voice-context.js', [830, 0], ['VOICE_SOURCE', APP]);
+llm('Разобрать запрос (RouterAI)', PROMPT, voicePromptInput, [1040, 0], { onError: 'continueErrorOutput' });
+code('Разобрать ответ модели', 'parse-items.js', [1220, 0], ['VOICE_CONTEXT', APP_CONTEXT]);
 check('Разобрано?', '={{ String($json.ok) }}', [1400, 0]);
 add('Записать пункты', 'n8n-nodes-base.httpRequest', 4.2, [1640, -60], {
   method: 'POST',
@@ -132,10 +139,11 @@ respond('Ответ: модель недоступна', `={{ JSON.stringify({ c
 
 link('Приложение Webhook', APP);
 link(APP, 'Тип запроса');
-link('Тип запроса', 'Разобрать запрос (RouterAI)', 0);
+link('Тип запроса', APP_CONTEXT, 0);
 link('Тип запроса', 'Распознать речь (RouterAI)', 1);
 link('Тип запроса', 'Ответ: bad_request', 2);
-link('Распознать речь (RouterAI)', 'Разобрать запрос (RouterAI)', 0);
+link('Распознать речь (RouterAI)', APP_CONTEXT, 0);
+link(APP_CONTEXT, 'Разобрать запрос (RouterAI)');
 // не удалось распознать речь — повтор не поможет (формат или тишина): 422
 link('Распознать речь (RouterAI)', 'Ответ: parse_failed', 1);
 link('Разобрать запрос (RouterAI)', 'Разобрать ответ модели', 0);
@@ -148,6 +156,7 @@ link('Записать пункты', 'Ответить приложению');
 
 // ============ 2. Алиса ============
 const ALICE = 'Разобрать запрос Алисы';
+const ALICE_CONTEXT = 'Подготовить фразу Алисы';
 const reply = (text, endSession = true) =>
   `={{ JSON.stringify({ version: $('${ALICE}').first().json.version, response: { text: ${text}, end_session: ${endSession} } }) }}`;
 const who = `{ yandexUserId: $('${ALICE}').first().json.yandexUserId, applicationId: $('${ALICE}').first().json.applicationId }`;
@@ -169,8 +178,9 @@ respond('Алисе: записала', reply(JSON.stringify('Записала.'
 respond('Алисе: не привязана',
   reply(`$json.statusCode === 404 ? 'Сначала подключи Алису в приложении: Настройки, Подключить Алису.' : 'Не получилось записать, попробуй ещё раз.'`),
   [1180, 860]);
-llm('Разобрать фразу (RouterAI)', PROMPT, `$('${ALICE}').first().json.utterance`, [1420, 740]);
-code('Разобрать ответ модели (Алиса)', 'parse-items.js', [1660, 740]);
+code(ALICE_CONTEXT, 'voice-context.js', [1380, 740], ['VOICE_SOURCE', ALICE]);
+llm('Разобрать фразу (RouterAI)', PROMPT, voicePromptInput, [1570, 740]);
+code('Разобрать ответ модели (Алиса)', 'parse-items.js', [1760, 740], ['VOICE_CONTEXT', ALICE_CONTEXT]);
 check('Разобрано (Алиса)?', '={{ String($json.ok) }}', [1880, 740]);
 pb('Записать пункты Алисы', `${PB}/alice/ingest`,
   `={{ JSON.stringify({ opId: $('${ALICE}').first().json.opId, ...${who}, items: $json.items }) }}`, [2120, 740]);
@@ -185,7 +195,8 @@ link('Привязать Алису', 'Алисе: привязка');
 link('Кто говорит', 'Привязана?');
 link('Привязана?', 'Алисе: записала', 0);
 link('Привязана?', 'Алисе: не привязана', 1);
-link('Алисе: записала', 'Разобрать фразу (RouterAI)');
+link('Алисе: записала', ALICE_CONTEXT);
+link(ALICE_CONTEXT, 'Разобрать фразу (RouterAI)');
 link('Разобрать фразу (RouterAI)', 'Разобрать ответ модели (Алиса)');
 link('Разобрать ответ модели (Алиса)', 'Разобрано (Алиса)?');
 link('Разобрано (Алиса)?', 'Записать пункты Алисы', 0);

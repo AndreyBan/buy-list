@@ -74,9 +74,18 @@ export function restoreItem(db: BuylistDB, id: string): Promise<void> {
 
 /** Soft-deletes the done items of one list; returns their ids so the caller can offer "Undo". */
 export function clearDone(db: BuylistDB, group: string, list: Item['list']): Promise<string[]> {
+  return clearItems(db, group, list, true)
+}
+
+/** Soft-deletes all active items of one list and returns their ids for undo. */
+export function clearList(db: BuylistDB, group: string, list: Item['list']): Promise<string[]> {
+  return clearItems(db, group, list, false)
+}
+
+function clearItems(db: BuylistDB, group: string, list: Item['list'], onlyDone: boolean): Promise<string[]> {
   return tx(db, async () => {
     const same = await db.items.where('[group+list]').equals([group, list]).toArray()
-    const ids = same.filter((i) => i.done && !i.deleted).map((i) => i.id)
+    const ids = same.filter((i) => !i.deleted && (!onlyDone || i.done)).map((i) => i.id)
     for (const id of ids) await patchItem(db, id, { deleted: true })
     return ids
   })

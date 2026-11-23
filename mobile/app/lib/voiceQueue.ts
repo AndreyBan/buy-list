@@ -88,7 +88,7 @@ export async function stopVoice(db: BuylistDB): Promise<void> {
   }
 }
 
-/** POST {opId, groupId, ...payload} to the n8n app webhook with the PocketBase token. */
+/** Send the recording time so relative dates survive offline delivery. */
 export function n8nSend(url: string, getToken: () => string): VoiceSend {
   return async (job) => {
     const token = getToken()
@@ -96,7 +96,7 @@ export function n8nSend(url: string, getToken: () => string): VoiceSend {
     const res = await fetch(url, {
       method: 'POST',
       headers: { Authorization: token, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ opId: job.opId, groupId: job.group, ...job.payload }),
+      body: JSON.stringify({ opId: job.opId, groupId: job.group, createdAt: job.createdAt, ...job.payload }),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     })
     return { status: res.status }

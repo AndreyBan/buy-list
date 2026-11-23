@@ -195,3 +195,43 @@ describe('sign out', () => {
     expect(router.replace).not.toHaveBeenCalled()
   })
 })
+
+describe('Google Calendar', () => {
+  const root = '/api/buylist/google-calendar'
+  const auth = 'https://accounts.google.com/o/oauth2/v2/auth?state=test'
+
+  test('opens Google in another window and shows the connection on return', async () => {
+    let status = 'disconnected'
+    const popup = { opener: window, location: { replace: vi.fn() }, close: vi.fn() }
+    const open = vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
+    try {
+      pbMock.send.mockImplementation(async (path) => path === `${root}/status` ? { status } : { authorizationUrl: auth })
+      const page = await mountPage()
+      await button(page, 'Подключить Google Календарь').trigger('click')
+      await flushPromises()
+      expect(pbMock.send).toHaveBeenCalledWith(`${root}/connect`, { method: 'POST' })
+      expect(popup.opener).toBeNull()
+      expect(popup.location.replace).toHaveBeenCalledWith(auth)
+      status = 'connected'
+      window.dispatchEvent(new Event('focus'))
+      await flushPromises()
+      expect(page.text()).toContain('Календарь Buy List подключён')
+    } finally {
+      open.mockRestore()
+    }
+  })
+
+  test('revoked access shows reconnect and disconnect actions', async () => {
+    let status = 'reconnect_required'
+    pbMock.send.mockImplementation(async (path) => {
+      if (path === `${root}/connection`) status = 'disconnected'
+      return { status }
+    })
+    const page = await mountPage()
+    expect(button(page, 'Подключить заново').exists()).toBe(true)
+    await button(page, 'Отключить календарь').trigger('click')
+    await flushPromises()
+    expect(pbMock.send).toHaveBeenCalledWith(`${root}/connection`, { method: 'DELETE' })
+    expect(button(page, 'Подключить Google Календарь').exists()).toBe(true)
+  })
+})

@@ -2,11 +2,14 @@
 
 /**
  * @param app     the app (or a transaction app)
- * @param params  {opId, groupId, userId, source, items: [{text, qty?, list, category?}]}
+ * @param params  {opId, groupId, userId, source, items: [{text, qty?, list, category?, reminder?}]}
  * @returns       {items: Record[]} the affected records, in input order
  */
 function ingest(app, params) {
-  const { CATEGORIES, normalizeKey } = require(`${__hooks}/lib/util.js`)
+  const { CATEGORIES, normalizeKey, isMember, httpError } = require(`${__hooks}/lib/util.js`)
+  const { calendarTarget, scheduledItem, saveReminder } = require(`${__hooks}/lib/calendarReminders.js`)
+  const { findScheduledDeviceItem, saveDeviceReminder } = require(`${__hooks}/lib/deviceCalendar.js`)
+  const { sharedGroup, scheduledGroupItem, saveGroupReminder } = require(`${__hooks}/lib/groupCalendar.js`)
   const { opId, groupId, userId, source } = params
 
   const done = findOp(app, opId)
@@ -16,12 +19,24 @@ function ingest(app, params) {
   const actorKeys = []
   try {
     app.runInTransaction((tx) => {
+      if (!isMember(tx, groupId, userId)) throw httpError(403, "forbidden", "Not a member of this group")
+      const wantsReminder = (source === "voice" || source === "alice") && params.items.some((item) => item.reminder)
+      const shared = wantsReminder && sharedGroup(tx, groupId)
+      const { device, connectionId } = wantsReminder ? (calendarTarget(tx, userId) || {}) : {}
+      const scheduleFor = device
+        ? (reminder) => findScheduledDeviceItem(tx, userId, device.deviceId, groupId, reminder.taskKey, Date.now())
+        : (reminder) => scheduledItem(tx, connectionId, groupId, reminder.taskKey)
+      const saveScheduled = (item, reminder, previous) => {
+        if (shared) saveGroupReminder(tx, item, reminder, userId, previous)
+        else if (device) saveDeviceReminder(tx, userId, device, item, reminder, previous)
+        else saveReminder(tx, connectionId, item, reminder, previous)
+      }
       // live items of the group per list, with their comparison keys (grows as we create)
       const known = { shopping: null, todo: null }
       const load = (list) => {
         if (!known[list]) {
           const rows = tx.findRecordsByFilter("items", "group = {:g} && list = {:l} && deleted = false", "created,@rowid", 0, 0, { g: groupId, l: list })
-          const byKey = {}
+          const byKey = Object.create(null)
           for (const r of rows) {
             const k = normalizeKey(r.getString("text"))
             if (k && !byKey[k]) byKey[k] = r
@@ -36,7 +51,11 @@ function ingest(app, params) {
         const qty = input.qty == null ? "" : String(input.qty).trim()
         const key = normalizeKey(text)
         const byKey = load(input.list)
-        const existing = key ? byKey[key] : null
+        const reminder = wantsReminder && (shared || connectionId || device) ? input.reminder : null
+        const scheduled = reminder && shared ? scheduledGroupItem(tx, groupId, reminder.taskKey, Date.now()) : null
+        const previous = reminder && !scheduled && (connectionId || device) ? scheduleFor(reminder) : null
+        const scheduledTask = scheduled || previous?.item
+        const existing = (key ? byKey[key] : null) || scheduledTask
 
         if (existing) {
           let changed = false
@@ -48,6 +67,13 @@ function ingest(app, params) {
             existing.set("qty", qty)
             changed = true
           }
+          const previousKey = normalizeKey(existing.getString("text"))
+          if (scheduledTask?.id === existing.id && previousKey !== key) {
+            if (byKey[previousKey]?.id === existing.id) delete byKey[previousKey]
+            existing.set("text", text)
+            byKey[key] = existing
+            changed = true
+          }
           if (changed) {
             // the model hook (items.pb.js) reads the actor from the store; hooks of a transaction
             // run after commit, so the keys are removed only once the transaction is over
@@ -55,6 +81,7 @@ function ingest(app, params) {
             actorKeys.push("item-actor:" + existing.id)
             tx.save(existing)
           }
+          if (reminder) saveScheduled(existing, reminder, previous?.row)
           affected.push(existing)
           continue
         }
@@ -75,6 +102,7 @@ function ingest(app, params) {
         item.set("created_by", userId)
         item.set("source", source)
         tx.save(item)
+        if (reminder) saveScheduled(item, reminder)
         if (key) byKey[key] = item
         affected.push(item)
       }
@@ -102,6 +130,7 @@ function ingest(app, params) {
  */
 function parseIngestItems(rawItems) {
   const { httpError } = require(`${__hooks}/lib/util.js`)
+  const { parseReminder } = require(`${__hooks}/lib/calendarReminders.js`)
   if (!Array.isArray(rawItems)) throw httpError(400, "bad_request", "items must be an array")
   const items = []
   for (const raw of rawItems) {
@@ -113,6 +142,7 @@ function parseIngestItems(rawItems) {
       qty: typeof raw.qty === "string" ? raw.qty : raw.qty == null ? "" : String(raw.qty),
       list: raw.list,
       category: typeof raw.category === "string" ? raw.category : "",
+      reminder: raw.list === "todo" && raw.reminder ? parseReminder(text, raw.reminder, Date.now()) : null,
     })
   }
   return items

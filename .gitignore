@@ -1,12 +1,35 @@
-node_modules/
+# Local editor and assistant files
 .idea/
-server/bin/
-server/pb_data/
-server/.env*
-!server/.env.example
-mobile/.nuxt/
-mobile/.output/
-mobile/dist
-mobile/android/app/build/
 .superpowers/
+**/.claude/.cc-writes/
+**/.claude/settings.local.json
+.DS_Store
+Thumbs.db
+*.log
+
+# Environment and Google credentials
+.env*
+!.env.example
+!.env.*.example
+/buy-list-dd34e-*.json
+client_secret_*.json
+*-firebase-adminsdk-*.json
+google-services.json
+
+# Node.js and Nuxt
+node_modules/
+/mobile/.nuxt/
+/mobile/.output/
+/mobile/dist
+/mobile/coverage/
+/server/tests/coverage/
+
+# Android packages and signing keys
+*.apk
+*.aab
+*.jks
 *.keystore
+
+# PocketBase binaries and local data
+/server/bin/
+/server/pb_data/

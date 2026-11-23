@@ -85,6 +85,34 @@ curl --fail https://pocketbase.ab-dev.ru/api/health
 - APK из `/opt/pocketbase/pb_public/apk/buylist.apk` доступен по `https://pocketbase.ab-dev.ru/apk/buylist.apk`.
 - Для ежедневного резервного копирования установи `sqlite3` и добавь `17 3 * * * /opt/pocketbase/backup.sh` в crontab root.
 
+### Push о новых пунктах в общих списках
+
+1. Зарегистрируй Android-приложение `ru.buylist.app` в Firebase и включи Firebase Cloud Messaging API v1. Создай сервисный аккаунт проекта с правом `cloudmessaging.messages.create`.
+2. Собери и импортируй в n8n отдельный workflow. Укажи идентификатор Firebase-проекта.
+
+   ```bash
+   node n8n/app/build-push.js --project-id YOUR_FIREBASE_PROJECT > /tmp/buylist-push.json
+   ```
+
+3. В webhook выбери credential `PocketBase secret` с заголовком `X-Buylist-Secret`. Для HTTP Request создай credential `Buy list Firebase` типа **Google Service Account**. Включи **Set up for use in HTTP Request node** и задай scope `https://www.googleapis.com/auth/firebase.messaging`. Ключ сервисного аккаунта храни в credential n8n. Активируй workflow.
+4. Примени миграции PocketBase вместе с обновлением приложения. В `/opt/pocketbase/.env` установи `BUYLIST_PUSH_ENABLED=1`. Перезапусти PocketBase, чтобы он перечитал настройки. Cron `buylist-push` вызывает `/webhook/buylist-push` на `BUYLIST_N8N_URL`.
+5. Собери Android APK с `google-services.json` от того же Firebase-проекта по [инструкции для мобильного приложения](mobile/README.md#android-push-уведомления).
+
+Для отключения доставки установи `BUYLIST_PUSH_ENABLED=0` и перезапусти PocketBase.
+
+### Напоминания в Google Календаре
+
+1. В Google Cloud включи Google Calendar API и создай OAuth-клиент типа **Web application**. Укажи точный Redirect URI `https://pocketbase.ab-dev.ru/api/buylist/google-calendar/callback`, заменив домен при необходимости. Разрешение `https://www.googleapis.com/auth/calendar.app.created` даёт приложению доступ к календарям, которые оно создало. В режиме **Testing** добавь тестовые Google-аккаунты и учти, что refresh token действует семь дней. [Инструкция Google по OAuth](https://developers.google.com/identity/protocols/oauth2/web-server)
+2. В `/opt/pocketbase/.env` укажи публичный HTTPS `PUBLIC_BASE_URL`, `BUYLIST_GOOGLE_CLIENT_ID`, `BUYLIST_GOOGLE_CLIENT_SECRET` и `BUYLIST_GOOGLE_TOKEN_KEY`. Сгенерируй ключ командой `openssl rand -base64 24` и храни вместе с серверными секретами. Замена ключа потребует повторного подключения календарей.
+3. Установи новые хуки и миграцию PocketBase, затем импортируй обновлённый [workflow приложения и Алисы](n8n/app/buylist-app-workflow.json) с текущими credentials RouterAI и PocketBase. Выпусти Android-сборку с пунктом **Настройки → Google Календарь**. Google OAuth обслуживает PocketBase. Workflow n8n передаёт распознанную дату вместе с делом.
+4. Подключи тестовый Google-аккаунт и создай два голосовых дела с будущим временем, одно через Алису и одно через Android. Проверь календарь `Buy List` после следующего минутного запуска `buylist-calendar`. Дождись уведомления хотя бы по одному событию. Второе дело отметь выполненным до срока и проверь удаление события, затем отмени отметку и проверь восстановление. Уведомления приходят через Google Календарь, поэтому они должны быть разрешены в клиенте Google.
+
+Очередь хранится в `calendar_reminders`. PocketBase пишет сообщения `Google Calendar operation will retry` о временных сбоях и `Google Calendar needs reconnect` об отзыве доступа. Без параметров Google приложение продолжает сохранять дела.
+
+### Календарь телефона Android
+
+Обнови PocketBase с хуком `device_calendar.pb.js`, библиотеками `lib/deviceCalendar.js` и `lib/ingest.js` и миграцией `1700000006_device_calendar.js`. Затем обнови Android APK. Обе голосовые ветки n8n уже передают даты дел. Выбор назначения хранится в аккаунте Buy List, выбранный календарь Android — на конкретном телефоне. [Проверка на телефоне](mobile/README.md#календарь-телефона)
+
 ### Xray REALITY и Caddy на одном VPS
 
 Когда Xray запущен на хосте и принимает публичный TCP 443, Caddy в Docker
