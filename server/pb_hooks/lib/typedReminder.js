@@ -19,24 +19,34 @@ function typedReminder(text, created, now, previous) {
     const end = match.index + match[0].length
     return { phrase: match[1], start: end - match[1].length, end }
   })
-  const datesIn = (source) => matches(`(?:(?:на|до|к|в|во)\\s+)?(?:${relative}|${afterDays}|${weekday}|${named}|${numeric})`, source)
-    .filter(({ phrase, start }) => {
-      // A component of a dotted version number is not a date.
-      if (/\d[./]$/.test(source.slice(0, start))) return false
-      return !/^\d.*[./]/.test(phrase) || !/(?:верси[яию]|релиз|вер\.)\s*$/iu.test(source.slice(0, start))
-    })
+  const dottedClock = "в\\s+\\d{1,2}\\.\\d{1,2}"
+  const isDottedClock = new RegExp(`^${dottedClock}$`, "iu")
+  const datesIn = (source) => {
+    const dates = matches(`(?:(?:на|до|к|в|во)\\s+)?(?:${relative}|${afterDays}|${weekday}|${named}|${numeric})`, source)
+      .filter(({ phrase, start }) => {
+        // A component of a dotted version number is not a date.
+        if (/\d[./]$/.test(source.slice(0, start))) return false
+        return !/^\d.*[./]/.test(phrase) || !/(?:верси[яию]|релиз|вер\.)\s*$/iu.test(source.slice(0, start))
+      })
+    // With a separate date, “в 17.05” supplies the time. Keep alternative dates ambiguous.
+    if (dates.length !== 2) return dates
+    const between = source.slice(dates[0].end, dates[1].start)
+    if (word("или|либо").test(between) || /^\s*,?\s*и\s*$/iu.test(between)) return dates
+    return dates.filter(({ phrase }) => !isDottedClock.test(phrase))
+  }
   const dates = datesIn(text)
   if (dates.length !== 1) return null
   const datePhrase = dates[0]
 
   const timeOfDay = "утра|дня|вечера|ночи"
-  const clocks = matches(`(?:(?:в|на)\\s+)?\\d{1,2}:\\d{1,2}(?:\\s+(?:${timeOfDay}))?|в\\s+\\d{1,2}(?:\\s+час(?:а|ов)?)?(?:\\s+(?:${timeOfDay}))?(?![./:\\d-])|(?:в\\s+)?(?:полдень|полночь)`)
+  const numericClock = `(?:(?:в|на)\\s+)?\\d{1,2}:\\d{1,2}|${dottedClock}(?![./]\\d)`
+  const clocks = matches(`(?:${numericClock})(?:\\s+(?:${timeOfDay}))?|в\\s+\\d{1,2}(?:\\s+час(?:а|ов)?)?(?:\\s+(?:${timeOfDay}))?(?![./:\\d-])|(?:в\\s+)?(?:полдень|полночь)`)
     .filter(({ start, end }) => end <= datePhrase.start || start >= datePhrase.end)
   if (clocks.length > 1) return null
   const clock = clocks[0]
   let time = "09:00"
   if (clock) {
-    const spoken = fold(clock.phrase)
+    const spoken = fold(clock.phrase).replace(".", ":")
     const parts = /(\d{1,2})(?::(\d{2}))?(?![\d:])/.exec(spoken)
     if (word("полдень").test(spoken)) time = "12:00"
     else if (word("полночь").test(spoken)) time = "00:00"

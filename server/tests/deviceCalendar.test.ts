@@ -99,6 +99,28 @@ test('a manually entered group date reaches a member who enables Android calenda
   expect((await read(outsider)).reminders).toEqual([])
 })
 
+test('a typed group task with a dotted clock time reaches both phones', async () => {
+  const author = await createUser('dotted-time-author@test.local')
+  const member = await createUser('dotted-time-member@test.local')
+  const group = await author.client.collection('groups').create({ name: 'Работа' })
+  await pb.superuser.collection('memberships').create({ group: group.id, user: member.id })
+  await enable(author)
+  await enable(member, anotherPhone, '9')
+
+  const item = await author.client.collection('items').create({
+    group: group.id, list: 'todo', source: 'text', text: '19.12.2037 в 17.00 корпоратив',
+  })
+  const expected = { id: expect.any(String), title: 'корпоратив', startsAt: Date.parse('2037-12-19T14:00:00Z') }
+  expect((await read(author)).reminders).toEqual([{ ...expected, calendarId: '4' }])
+  const reminders = (await read(member, anotherPhone)).reminders
+  expect(reminders).toEqual([{ ...expected, calendarId: '9' }])
+
+  await author.client.collection('items').update(item.id, { text: 'В 17.05 корпоратив 19.12.2037' })
+  expect((await read(member, anotherPhone)).reminders).toEqual([
+    { ...reminders[0], startsAt: Date.parse('2037-12-19T14:05:00Z') },
+  ])
+})
+
 test('an offline typed todo uses its original date and creates a device reminder once', async () => {
   const author = await createUser('typed-device@test.local')
   const group = await author.client.collection('groups').create({ name: 'Личные дела' })
@@ -136,6 +158,9 @@ test('a typed date without time schedules for 09:00 Moscow and ignores shopping 
   await add('Позвонить в 18:00')
   await add('Оплатить пошлину 31 февраля 2037')
   await add('Позвонить завтра в 25:00')
+  await add('Позвонить в 17.00')
+  await add('Позвонить 19.12.2037 в 17.75')
+  await add('Позвонить 19.12.2037 или в 17.05')
   await add('Обновить приложение до версии 2.14.1')
   await add('Сделать опись 20.01.2020')
   await add('Молоко завтра', 'shopping')
